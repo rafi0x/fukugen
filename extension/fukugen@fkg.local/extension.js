@@ -57,6 +57,7 @@ export default class FukugenExtension extends Extension {
     }
 
     disable() {
+        this._stopLiveRefresh();
         this._cancel?.cancel();
         this._cancel = null;
         for (const id of this._timeouts ?? [])
@@ -102,13 +103,15 @@ export default class FukugenExtension extends Extension {
         menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
 
         // Actions
-        this._saveItem = this._actionItem('Save now', 'document-save-symbolic', () =>
+        this._saveItem = this._actionItem('Save now', 'document-save-symbolic', () => {
+            this._summary.text = 'Saving...';
             this._daemon('Save', null, 12000, (msg, err) => {
                 if (err && this._summary)
                     this._summary.text = this._downText(err);
                 else
                     this._refreshStatus();
-            }));
+            });
+        });
         menu.addMenuItem(this._saveItem);
 
         this._prevItem = this._actionItem('Restore saved session', 'document-revert-symbolic', () =>
@@ -140,8 +143,14 @@ export default class FukugenExtension extends Extension {
         menu.addMenuItem(this._startItem);
 
         menu.connect('open-state-changed', (_m, open) => {
-            if (open)
+            this._stopLiveRefresh();
+            if (open) {
                 this._refreshStatus();
+                this._liveId = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 5, () => {
+                    this._refreshStatus();
+                    return GLib.SOURCE_CONTINUE;
+                });
+            }
         });
         Main.panel.addToStatusArea('fukugen', this._button);
     }
@@ -171,14 +180,66 @@ export default class FukugenExtension extends Extension {
             this._toast(err ? this._downText(err) : msg));
     }
 
+    _stopLiveRefresh() {
+        if (this._liveId) {
+            GLib.source_remove(this._liveId);
+            this._liveId = 0;
+        }
+    }
+
+    // "restart" rather than "start": it also replaces a daemon that is alive but not answering.
     _startService() {
+        if (this._starting)
+            return;
+        this._starting = true;
+        this._startItem.setSensitive(false);
+        this._summary.text = 'Starting the service...';
+        let proc;
         try {
-            Gio.Subprocess.new(['systemctl', '--user', 'start', 'fukugen.service'], Gio.SubprocessFlags.NONE);
+            proc = Gio.Subprocess.new(['systemctl', '--user', 'restart', 'fukugen.service'],
+                Gio.SubprocessFlags.STDERR_PIPE);
         } catch (e) {
-            this._toast(`Could not start service: ${e.message}`);
+            this._finishStart(`Could not start the service: ${e.message}`);
             return;
         }
-        this._later(2, () => this._refreshStatus());
+        proc.communicate_utf8_async(null, this._cancel, (p, res) => {
+            try {
+                const [, , stderr] = p.communicate_utf8_finish(res);
+                if (!p.get_successful()) {
+                    this._finishStart(`Could not start the service: ${(stderr || 'systemctl failed').trim().slice(0, 120)}`);
+                    return;
+                }
+            } catch (e) {
+                if (e.matches?.(Gio.IOErrorEnum, Gio.IOErrorEnum.CANCELLED))
+                    return;
+                this._finishStart(`Could not start the service: ${e.message}`);
+                return;
+            }
+            this._pollUntilUp(8);
+        });
+    }
+
+    // Check once a second (up to `tries` times) until the daemon answers.
+    _pollUntilUp(tries) {
+        this._daemon('Status', null, 2000, (json, err) => {
+            if (!err && json) {
+                this._finishStart(null);
+                return;
+            }
+            if (tries <= 1) {
+                this._finishStart('The service started but is not answering. Check: journalctl --user -u fukugen');
+                return;
+            }
+            this._later(1, () => this._pollUntilUp(tries - 1));
+        });
+    }
+
+    _finishStart(problem) {
+        this._starting = false;
+        this._startItem?.setSensitive(true);
+        if (problem)
+            this._toast(problem);
+        this._refreshStatus();
     }
 
     // ---------------------------------------------------------------- status and lists
@@ -205,7 +266,7 @@ export default class FukugenExtension extends Extension {
         };
         if (!st) {
             setDot('bad');
-            this._summary.text = 'Service is not running';
+            this._summary.text = 'Service is not running. Click "Start service".';
             this._startItem.visible = true;
             for (const i of [this._saveItem, this._prevItem, this._currentItem])
                 i.setSensitive(false);
@@ -216,7 +277,7 @@ export default class FukugenExtension extends Extension {
         this._currentItem.setSensitive(true);
         if (!st.extension_up) {
             setDot('warn');
-            this._summary.text = 'Window sensor is not connected';
+            this._summary.text = 'Window sensor not connected (log out and back in)';
         } else if (st.restoring) {
             setDot('warn');
             this._summary.text = 'Restoring your session...';
@@ -277,7 +338,12 @@ export default class FukugenExtension extends Extension {
     }
 
     _downText(err) {
-        return `Service is not responding: ${String(err.message ?? err).slice(0, 80)}`;
+        const m = String(err?.message ?? err);
+        if (/ServiceUnknown|NameHasNoOwner/.test(m))
+            return 'The service is not running. Use "Start service".';
+        if (/Timeout|timed out/i.test(m))
+            return 'The service is busy or not responding. Try again in a moment.';
+        return `Something went wrong: ${m.replace(/^GDBus\.Error:[^:]+:\s*/, '').slice(0, 80)}`;
     }
 
     _parse(iso) {
