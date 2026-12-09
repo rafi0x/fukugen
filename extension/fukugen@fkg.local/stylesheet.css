@@ -1,0 +1,9 @@
+.fukugen-header { padding-top: 8px; padding-bottom: 6px; }
+.fukugen-title { font-weight: bold; }
+.fukugen-sub { font-size: 0.9em; color: #9a9996; }
+.fukugen-dim { font-size: 0.9em; color: #9a9996; padding-left: 12px; }
+.fukugen-dot { width: 9px; height: 9px; border-radius: 5px; margin-right: 10px; }
+.fukugen-dot-ok { background-color: #57e389; }
+.fukugen-dot-warn { background-color: #ffa348; }
+.fukugen-dot-bad { background-color: #ed333b; }
+.fukugen-icon-warn { color: #ffa348; }

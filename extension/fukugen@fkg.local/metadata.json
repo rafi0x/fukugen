@@ -1,0 +1,7 @@
+{
+  "uuid": "fukugen@fkg.local",
+  "name": "Fukugen",
+  "description": "Thin bridge between GNOME Shell and the fukugen service: reports windows, places windows, and offers Save/Restore from the panel.",
+  "shell-version": ["50"],
+  "version": 1
+}
