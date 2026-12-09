@@ -1,0 +1,13 @@
+#!/bin/sh
+# fukugen save | restore [previous|current] | list | status | resume | discard
+call() { gdbus call --session --dest local.fkg.Fukugen --object-path /local/fkg/Fukugen \
+  --method local.fkg.Fukugen."$1" $2 | sed -E "s/^\('(.*)',\)$/\1/; s/\\\\n/\n/g"; }
+case "$1" in
+  save) call Save ;;
+  restore) call Restore "'${2:-previous}'" ;;
+  list) call List ;;
+  status) call Status ;;
+  discard) call Discard ;;
+  resume) awk -F'\t' '{printf "cd %s && %s\n", $1, $2}' ~/.local/state/fukugen/vscode-resume.txt 2>/dev/null || echo 'nothing to resume' ;;
+  *) echo "usage: fukugen save|restore [previous|current]|list|status|resume|discard"; exit 1 ;;
+esac

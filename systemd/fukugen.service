@@ -1,0 +1,18 @@
+[Unit]
+Description=fukugen: restores your desktop after a crash or reboot
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+ExecStart=/usr/bin/python3 -W ignore::DeprecationWarning %h/.local/lib/fukugen/fukugen.py
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=5
+# background bookkeeping must never compete with your work
+Nice=10
+IOSchedulingClass=idle
+CPUWeight=20
+MemoryMax=300M
+
+[Install]
+WantedBy=graphical-session.target
