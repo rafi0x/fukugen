@@ -3,6 +3,14 @@
 All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Changed
+- VS Code terminals are offered whatever command they were running, not only safe-listed dev servers.
+
+### Fixed
+- `yarn` and `npm` dev servers are now recognized and resumed with the command as typed.
+
 ## [0.1.0] - 2026-12-09
 
 ### Added

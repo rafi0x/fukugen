@@ -303,6 +303,18 @@ def strip_resume(args):
     return out
 
 
+def typed_command(argv):
+    """The command as it was typed, which is what can be matched and run again."""
+    if len(argv) == 1 and re.match(r"^(npm|pnpm|yarn|bun) ", argv[0]):     # npm rewrites its title to one string
+        return argv[0].split()
+    if len(argv) > 1 and os.path.basename(argv[0]) in ("node", "nodejs"):  # package managers run through node
+        tool = re.sub(r"\.[cm]?js$", "", os.path.basename(argv[1]))
+        tool = {"npm-cli": "npm", "npx-cli": "npx"}.get(tool, tool)
+        if tool in ("npm", "npx", "pnpm", "yarn"):
+            return [tool] + argv[2:]
+    return argv
+
+
 def foreground(shell_pid, conf):
     """What is the shell running right now? None when it sits at an empty prompt."""
     st = stat_fields(shell_pid)
@@ -312,8 +324,9 @@ def foreground(shell_pid, conf):
     if not argv:
         return None
     base = os.path.basename(argv[0])
-    joined = " ".join(argv)
-    fg = {"pid": st["tpgid"], "argv": argv, "cwd": None}
+    cmd = typed_command(argv)
+    joined = " ".join(cmd)
+    fg = {"pid": st["tpgid"], "argv": argv, "cmd": cmd, "cwd": None}
     try:
         fg["cwd"] = os.readlink(f"/proc/{st['tpgid']}/cwd")
     except OSError:
@@ -381,16 +394,17 @@ def assign_claude_sessions(entries):
                 break
 
 
-def build_resume_script(fg, conf):
-    """Shell command that brings the saved foreground program back, or None (only reported)."""
+def build_resume_script(fg, conf, offer=False):
+    """Shell command that brings the saved foreground program back, or None (only reported).
+    offer=True: the user has to press Enter before it runs, so any command qualifies, not just safe ones."""
     if fg["kind"] == "claude" and conf.get("resume_claude"):
         args = strip_resume(fg["argv"][1:] if os.path.basename(fg["argv"][0]) == "claude" else [])
         if fg.get("session_id"):
             args += ["--resume", fg["session_id"]]
         cmd = "claude " + " ".join(shlex.quote(a) for a in args)
         return f"env CLAUDE_CONFIG_DIR={shlex.quote(fg['config_dir'])} {cmd}".strip()
-    if fg["kind"] == "dev":
-        return " ".join(shlex.quote(a) for a in fg["argv"])
+    if fg["kind"] == "dev" or (offer and fg["kind"] == "other"):
+        return " ".join(shlex.quote(a) for a in fg.get("cmd") or typed_command(fg["argv"]))
     return None
 
 
@@ -752,8 +766,8 @@ def write_vscode_offers(snap, conf):
     so terminals that VS Code opens a few seconds later already find them."""
     lines = []
     for t in snap.get("code_terminals", []):
-        script = build_resume_script(t["fg"], conf) if t.get("fg") else None
-        if script:
+        script = build_resume_script(t["fg"], conf, offer=True) if t.get("fg") else None
+        if script and not re.search(r"[\t\n]", script):    # the offer file is one tab-separated line each
             lines.append(f"{t['cwd']}\t{script}")
     shutil.rmtree(os.path.join(STATE, "vscode-resume.claimed"), ignore_errors=True)
     if lines:

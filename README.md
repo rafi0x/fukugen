@@ -60,8 +60,8 @@ Shutdown: the daemon registers as a gnome-session client and saves before apps c
 | Windows | Matched by app and title, placed by monitor connector, workspace and geometry |
 | Konsole / Ptyxis | Reopened in the saved folder |
 | Claude Code | `claude --resume <id>` with the saved `CLAUDE_CONFIG_DIR` profile; falls back to the folder's last session |
-| Dev servers | Started again only if the command matches `auto_run_patterns`; other commands are only reported |
-| VS Code terminals | Offered on the prompt via the zsh hook; press Enter to run. Nothing runs automatically |
+| Dev servers | Started again only if the command matches `auto_run_patterns`; in Konsole and Ptyxis other commands are only reported |
+| VS Code terminals | The running command, safe-listed or not, is offered on the prompt via the zsh hook; press Enter to run. Nothing runs automatically |
 | Chrome | One launch per profile with `--profile-directory` and `--restore-last-session` |
 | Other apps | Relaunched from `.desktop` with profile flags and existing file arguments |
 | `/tmp` files | Copied to the state directory and put back after the reboot |
