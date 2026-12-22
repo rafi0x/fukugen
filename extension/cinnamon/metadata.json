@@ -1,0 +1,7 @@
+{
+  "uuid": "fukugen@fkg.local",
+  "name": "Fukugen",
+  "description": "Restores your windows and terminals after a crash or reboot",
+  "icon": "document-revert",
+  "max-instances": 1
+}

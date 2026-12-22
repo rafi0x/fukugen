@@ -1,7 +1,7 @@
 #!/usr/bin/python3
 """fukugen: remembers the desktop (windows, workspaces, monitors, app state) and restores it.
 
-The GNOME extension (fukugen@fkg.local) is only a sensor/actuator on the compositor.
+The GNOME extension or Cinnamon applet (fukugen@fkg.local) is only a sensor/actuator on the compositor.
 All logic lives here. Bus name: local.fkg.Fukugen on the session bus.
 """
 import difflib
@@ -228,11 +228,16 @@ class Bus:
                                    Gio.DBusCallFlags.NONE, timeout, None)
 
     def session_key(self, table=None):
-        """boot id + gnome-shell pid: changes on reboot and on logout/login, stable across daemon restarts."""
+        """boot id + desktop pid: changes on reboot and on logout/login, stable across daemon restarts."""
         boot = open("/proc/sys/kernel/random/boot_id").read().strip()
-        shells = [p for p, (_pp, c) in (table or proc_table()).items()
-                  if c == "gnome-shell" and own_process(p)]     # not the login screen's or another user's
-        return f"{boot}:{min(shells)}" if shells else boot
+        table = table or proc_table()
+        # Cinnamon can restart itself with all windows open, so its session process counts first (names end at 15 chars)
+        for name in ("gnome-shell", "cinnamon-sessio", "cinnamon"):
+            pids = [p for p, (_pp, c) in table.items()
+                    if c == name and own_process(p)]        # not the login screen's or another user's
+            if pids:
+                return f"{boot}:{min(pids)}"
+        return boot
 
     def shell_up(self):
         """Is the window-bridge extension currently loaded?"""
@@ -251,19 +256,16 @@ class Bus:
 
     def connectors(self):
         """{connector: (x, y)} for the logical monitors currently active."""
-        try:
-            r = self.call("org.gnome.Mutter.DisplayConfig", "/org/gnome/Mutter/DisplayConfig",
-                          "org.gnome.Mutter.DisplayConfig", "GetCurrentState")
+        for name in ("org.gnome.Mutter.DisplayConfig", "org.cinnamon.Muffin.DisplayConfig"):
+            try:
+                r = self.call(name, "/" + name.replace(".", "/"), name, "GetCurrentState")
+            except GLib.Error as e:
+                error = e.message
+                continue
             _serial, _mons, logical, _props = r.unpack()
-            out = {}
-            for lm in logical:
-                x, y = lm[0], lm[1]
-                for m in lm[5]:
-                    out[m[0]] = (x, y)
-            return out
-        except GLib.Error as e:
-            log("DisplayConfig unavailable:", e.message)
-            return {}
+            return {m[0]: (lm[0], lm[1]) for lm in logical for m in lm[5]}
+        log("DisplayConfig unavailable:", error)
+        return {}
 
 
 # ---------------------------------------------------------------- snapshot
@@ -799,6 +801,7 @@ def place_pass(bus, saved, bound, placed_ids, clamp):
     data = bus.windows()
     conn_now = bus.connectors()
     n_ws = data["n_workspaces"]
+    dynamic = data.get("dynamic", True)     # with a fixed number of workspaces a missing one never appears
     res = resolve(saved, data["windows"], bound)
     count = 0
     for i in sorted(res, key=lambda k: saved[k]["workspace"]):
@@ -807,7 +810,7 @@ def place_pass(bus, saved, bound, placed_ids, clamp):
             continue
         t = target_for(saved[i], data["monitors"], conn_now)
         if t["workspace"] >= n_ws:
-            if not clamp:
+            if dynamic and not clamp:
                 continue            # target workspace doesn't exist yet; an earlier window will create it
             t["workspace"] = n_ws - 1
         t["id"] = l["id"]
@@ -816,7 +819,7 @@ def place_pass(bus, saved, bound, placed_ids, clamp):
                 f"({t['x']},{t['y']},{t['w']},{t['h']})")
             placed_ids.add(l["id"])
             count += 1
-            if t["workspace"] == n_ws - 1:
+            if dynamic and t["workspace"] == n_ws - 1:
                 n_ws += 1           # filling the last (empty) workspace makes GNOME append a new one
     return count, data["windows"]
 

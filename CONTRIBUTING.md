@@ -9,12 +9,13 @@ Thanks for helping with fukugen. This is a small project, so the rules are short
 | `daemon/fukugen.py` | The brain: snapshots, restore, D-Bus service `local.fkg.Fukugen` |
 | `extension/fukugen@fkg.local/` | Thin GNOME Shell bridge and panel menu |
 | `extension/build-legacy.sh` | Converts the extension for GNOME 42 to 44 |
+| `extension/cinnamon/`, `extension/build-cinnamon.sh` | Adapter and build script that turn the extension into a Cinnamon applet |
 | `bin/fukugen` | CLI wrapper around the D-Bus API |
 | `shell/fukugen.zsh` | zsh hook for VS Code terminal resume |
 | `vscode/` | VS Code extension that reopens terminals, packed by `build-vsix.py` |
 | `systemd/fukugen.service` | User unit template |
 | `tests/test_daemon.py` | Quick logic checks, no desktop needed |
-| `tests/e2e.sh` | Headless GNOME Shell end-to-end test |
+| `tests/e2e.sh` | Headless GNOME Shell or Cinnamon end-to-end test |
 
 ## Development setup
 

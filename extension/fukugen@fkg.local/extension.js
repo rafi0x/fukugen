@@ -476,7 +476,7 @@ export default class FukugenExtension extends Extension {
             const ws = w.get_workspace();
             return {
                 id: String(w.get_id()),
-                app_id: app ? app.get_id() : null,
+                app_id: app ? app.get_id().replace(/:flatpak$/, '') : null,     // Cinnamon marks Flatpak apps
                 wm_class: w.get_wm_class(),
                 title: w.get_title(),
                 pid: w.get_pid(),
@@ -493,6 +493,7 @@ export default class FukugenExtension extends Extension {
             monitors,
             primary: display.get_primary_monitor(),
             n_workspaces: global.workspace_manager.n_workspaces,
+            dynamic: Meta.prefs_get_dynamic_workspaces?.() ?? false,
             windows,
         });
     }
@@ -502,7 +503,9 @@ export default class FukugenExtension extends Extension {
         try {
             const p = JSON.parse(json);
             const win = realWindows().find(w => String(w.get_id()) === p.id);
-            if (!win)
+            // A monitor unplugged a moment ago must not reach the window manager: a wrong index aborts the desktop.
+            if (!win || !(p.monitor >= 0 && p.monitor < global.display.get_n_monitors()) ||
+                !(p.workspace >= 0 && p.workspace < global.workspace_manager.n_workspaces))
                 return false;
             if (win.is_fullscreen())
                 win.unmake_fullscreen();
@@ -513,6 +516,7 @@ export default class FukugenExtension extends Extension {
             if (win.get_monitor() !== p.monitor)
                 win.move_to_monitor(p.monitor);
             win.move_resize_frame(true, p.x, p.y, p.w, p.h);
+            win.move_frame(true, p.x, p.y);     // Cinnamon only resizes in the call above
             if (p.maximized) {
                 try { win.maximize(); } catch (_e) { win.maximize(Meta.MaximizeFlags.BOTH); }
             }
