@@ -1,51 +1,106 @@
 #!/bin/bash
-S=${E2E_DIR:-/tmp/fukugen-e2e}; mkdir -p $S/cfg/glib-2.0/settings $S/home-e2e
-export GSETTINGS_BACKEND=keyfile XDG_CONFIG_HOME=$S/cfg
-printf "[org/gnome/shell]\nenabled-extensions=['fukugen@fkg.local']\ndisable-user-extensions=false\n[org/gnome/mutter]\nworkspaces-only-on-primary=false\ndynamic-workspaces=true\n" > $S/cfg/glib-2.0/settings/keyfile
+# Headless end-to-end test of this checkout. Run: dbus-run-session -- tests/e2e.sh   (exit status 0 = all passed)
+P="$(cd "$(dirname "$0")/.." && pwd)"
+S=${E2E_DIR:-/tmp/fukugen-e2e}; UUID=fukugen@fkg.local
+STATE=$S/home-e2e/.local/state/fukugen
+rm -rf "$STATE"
+mkdir -p "$S/cfg/glib-2.0/settings" "$S/home-e2e" "$S/data/gnome-shell/extensions" "$S/bin"
+export GSETTINGS_BACKEND=keyfile XDG_CONFIG_HOME=$S/cfg XDG_DATA_HOME=$S/data
+printf "[org/gnome/shell]\nenabled-extensions=['$UUID']\ndisable-user-extensions=false\nwelcome-dialog-last-shown-version='99'\n[org/gnome/mutter]\nworkspaces-only-on-primary=false\ndynamic-workspaces=true\n" > "$S/cfg/glib-2.0/settings/keyfile"
+
+GNOME=$(gnome-shell --version | sed 's/[^0-9]*\([0-9]*\).*/\1/'); echo "GNOME $GNOME"
+EXT=$P/extension/$UUID
+if [ "$GNOME" -lt 45 ]; then EXT=$S/legacy/$UUID; "$P/extension/build-legacy.sh" "$EXT" || exit 1; fi
+ln -sfn "$EXT" "$S/data/gnome-shell/extensions/$UUID"
+if ! systemd-run --user --scope --quiet true 2>/dev/null; then     # containers have no systemd user session
+  printf '#!/bin/sh\nwhile [ "$1" != -- ]; do shift; done; shift\nexec "$@"\n' > "$S/bin/systemd-run"
+  chmod +x "$S/bin/systemd-run"; export PATH=$S/bin:$PATH
+fi
+
 unset WAYLAND_DISPLAY DISPLAY
-gnome-shell --headless --wayland --no-x11 --virtual-monitor 1280x720 --virtual-monitor 720x1280 > $S/shell.log 2>&1 &
-SP=$!
-for i in $(seq 1 30); do gdbus call --session --dest local.fkg.FukugenShell --object-path /local/fkg/FukugenShell --method local.fkg.FukugenShell.GetWindows >/dev/null 2>&1 && break; sleep 1; done
-WD=$(grep -o "Wayland display name '[^']*'" $S/shell.log | cut -d"'" -f2); echo "wayland=$WD"
-export WAYLAND_DISPLAY=$WD GDK_BACKEND=wayland
-HOME=$S/home-e2e python3 ~/Desktop/fukugen/daemon/fukugen.py > $S/daemon.log 2>&1 &
-DP=$!; sleep 2
-ptyxis --new-window -d /usr -s >/dev/null 2>&1 & P1=$!; sleep 3
-ptyxis --new-window -d /var -s >/dev/null 2>&1 & P2=$!; sleep 3
-gnome-text-editor >/dev/null 2>&1 & P3=$!; sleep 4
-cat > $S/w.py <<'PY'
-import json, subprocess, sys
-def g(m, *a):
-    r = subprocess.run(["gdbus","call","--session","--dest","local.fkg.FukugenShell","--object-path","/local/fkg/FukugenShell","--method","local.fkg.FukugenShell."+m,*a],capture_output=True,text=True)
-    return r.stdout.strip()
-def windows():
-    out = g("GetWindows"); return json.loads(out[2:-3].replace("\\'","'"))
+gnome-shell --headless --wayland --no-x11 --virtual-monitor 1280x720 --virtual-monitor 720x1280 > "$S/shell.log" 2>&1 &
+SP=$!; DP=
+trap 'kill $DP $SP 2>/dev/null' EXIT
+cat > "$S/w.py" <<'PY'
+import json, sys, time
+from gi.repository import Gio, GLib
+N, O = "local.fkg.FukugenShell", "/local/fkg/FukugenShell"
+bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+def g(m, arg=None):
+    v = GLib.Variant("(s)", (arg,)) if arg is not None else None
+    return bus.call_sync(N, O, N, m, v, None, Gio.DBusCallFlags.NONE, 5000, None).unpack()[0]
+def windows(): return json.loads(g("GetWindows"))
 def show(label):
-    d = windows(); print("==", label, "monitors:", [(m["index"],m["x"],m["y"],m["w"],m["h"]) for m in d["monitors"]])
+    d = windows(); print("==", label)
     for w in d["windows"]:
-        print(" ", w["id"], w["app_id"], repr(w["title"][:25]), "ws", w["workspace"], "mon", w["monitor"], (w["x"],w["y"],w["w"],w["h"]))
+        print(" ", w["id"], w["app_id"], w["wm_class"], repr(w["title"]), "ws", w["workspace"], "mon", w["monitor"],
+              (w["x"], w["y"], w["w"], w["h"]), "max" if w["maximized"] else "")
+def wait(n):                                  # wait until exactly n windows are open
+    for _ in range(80):
+        try:
+            if len(windows()["windows"]) == n: return
+        except GLib.Error: pass
+        time.sleep(0.25)
+    show("unexpected windows"); sys.exit(f"timed out waiting for {n} windows")
 if sys.argv[1] == "show": show(sys.argv[2])
-if sys.argv[1] == "arrange":
+if sys.argv[1] == "wait": wait(int(sys.argv[2]))
+if sys.argv[1] == "arrange":                  # windows in the order they were opened: usr, var, unknown app
     d = windows(); mons = d["monitors"]
-    plan = [(0,0,50,60,600,400),(1,2,20,30,600,800),(0,1,300,200,500,300)]
-    pairs = sorted(zip(d["windows"], plan), key=lambda p: p[1][1])   # create workspaces in ascending order
-    for w,(mi,ws,x,y,ww,hh) in pairs:
+    plan = [(0, 0, 50, 60, 640, 420, False), (1, 1, 20, 30, 640, 800, False), (0, 2, 0, 0, 500, 300, True)]
+    for w, (mi, ws, x, y, ww, hh, mx) in zip(sorted(d["windows"], key=lambda w: int(w["id"])), plan):
         m = mons[mi]
-        spec = dict(id=w["id"],workspace=ws,monitor=mi,x=m["x"]+x,y=m["y"]+y,w=ww,h=hh,maximized=False,fullscreen=False)
-        print("place", g("PlaceWindow", "'"+json.dumps(spec)+"'"))
+        print("place", g("PlaceWindow", json.dumps(dict(id=w["id"], workspace=ws, monitor=mi, x=m["x"]+x, y=m["y"]+y,
+                                                       w=ww, h=hh, maximized=mx, fullscreen=False))))
+        time.sleep(0.5)
 PY
-python3 $S/w.py show before-arrange
-python3 $S/w.py arrange; sleep 2
-python3 $S/w.py show arranged
-echo "== save"; fukugen save
-cp $S/home-e2e/.local/state/fukugen/current.json $S/before.json
-kill $P1 $P2 $P3 2>/dev/null; pkill -P $P1 2>/dev/null; sleep 3
-python3 $S/w.py show after-kill
-echo "== restore"; fukugen restore current
-sleep 45
-python3 $S/w.py show after-restore
-cat $S/home-e2e/.local/state/fukugen/last-restore-report.txt
-echo "== daemon log"; grep -E "launch|placed|restore report" $S/daemon.log
-echo "== ASSERT"
-grep -q "cwd=/usr -> ws0 mon0 (50,60,600,400)" $S/daemon.log && grep -q "cwd=/var -> ws2 mon1" $S/daemon.log && echo "PASS cwd<->geometry" || echo "FAIL cwd<->geometry"
-kill $DP $SP 2>/dev/null
+w() { python3 "$S/w.py" "$@"; }
+w wait 0 || { tail -40 "$S/shell.log"; exit 1; }
+WAYLAND_DISPLAY=$(grep -o "Wayland display name '[^']*'" "$S/shell.log" | cut -d"'" -f2)
+export WAYLAND_DISPLAY GDK_BACKEND=wayland
+dbus-update-activation-environment WAYLAND_DISPLAY GDK_BACKEND PATH 2>/dev/null
+HOME=$S/home-e2e python3 "$P/daemon/fukugen.py" > "$S/daemon.log" 2>&1 &
+DP=$!
+
+if command -v ptyxis >/dev/null; then term() { ptyxis --new-window -d "$1"; }
+else term() { gnome-terminal --window --working-directory="$1"; }; fi
+term /usr >/dev/null 2>&1 & w wait 1 || exit 1
+term /var >/dev/null 2>&1 & w wait 2 || exit 1
+# an app without a .desktop file: cannot come back, and must not make the restore wait for its full timeout
+python3 -c '
+import gi; gi.require_version("Gtk", "4.0")
+from gi.repository import Gtk
+a = Gtk.Application(application_id="no.such.App")
+a.connect("activate", lambda a: Gtk.ApplicationWindow(application=a, title="unknown").present())
+a.run()' >"$S/app.log" 2>&1 & AP=$!
+w wait 3 || { cat "$S/app.log"; exit 1; }
+sleep 1; w arrange; sleep 1; w show arranged
+"$P/bin/fukugen" save
+cp "$STATE/current.json" "$S/before.json"
+kill $AP
+# close only the terminals of this session bus
+python3 - <<'PY'
+import os, signal
+from gi.repository import Gio, GLib
+b = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+for n in ("org.gnome.Terminal", "org.gnome.Ptyxis"):
+    try:
+        pid = b.call_sync("org.freedesktop.DBus", "/", "org.freedesktop.DBus", "GetConnectionUnixProcessID",
+                          GLib.Variant("(s)", (n,)), None, 0, 2000, None).unpack()[0]
+        os.kill(pid, signal.SIGKILL)
+    except GLib.Error: pass
+PY
+w wait 0 || exit 1
+echo "== restore"; T=$SECONDS; "$P/bin/fukugen" restore current
+for _ in $(seq 1 160); do [ -e "$STATE/last-restore-report.txt" ] && break; sleep 1; done
+T=$((SECONDS - T)); w show "restored after ${T}s"
+cat "$STATE/last-restore-report.txt"; grep -E "launch|placed" "$S/daemon.log"
+
+echo "== ASSERT"; RC=0
+check() { local name=$1; shift; if "$@"; then echo "PASS $name"; else echo "FAIL $name"; RC=1; fi; }
+check "maximized window saved" python3 -c 'import json,sys; sys.exit(not any(w["maximized"] and w["workspace"]==2 for w in json.load(open(sys.argv[1]))["windows"]))' "$S/before.json"
+check "terminal /usr placed" grep -q "cwd=/usr -> ws0 mon0 (50,60," "$S/daemon.log"
+check "terminal /var placed" grep -q "cwd=/var -> ws1 mon1" "$S/daemon.log"
+check "2 of 3 windows restored" grep -q "restored 2/3 windows" "$STATE/last-restore-report.txt"
+check "did not wait for the unknown app" [ "$T" -lt 60 ]
+check "no extension errors" bash -c '! grep -E "fukugen: |JS ERROR.*fukugen|fukugen@fkg.local.*rror" "$1"' _ "$S/shell.log"
+exit $RC

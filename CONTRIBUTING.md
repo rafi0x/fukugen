@@ -8,9 +8,12 @@ Thanks for helping with fukugen. This is a small project, so the rules are short
 |---|---|
 | `daemon/fukugen.py` | The brain: snapshots, restore, D-Bus service `local.fkg.Fukugen` |
 | `extension/fukugen@fkg.local/` | Thin GNOME Shell bridge and panel menu |
+| `extension/build-legacy.sh` | Converts the extension for GNOME 42 to 44 |
 | `bin/fukugen` | CLI wrapper around the D-Bus API |
 | `shell/fukugen.zsh` | zsh hook for VS Code terminal resume |
+| `vscode/` | VS Code extension that reopens terminals, packed by `build-vsix.py` |
 | `systemd/fukugen.service` | User unit template |
+| `tests/test_daemon.py` | Quick logic checks, no desktop needed |
 | `tests/e2e.sh` | Headless GNOME Shell end-to-end test |
 
 ## Development setup
@@ -18,15 +21,16 @@ Thanks for helping with fukugen. This is a small project, so the rules are short
 1. Run `./install.sh`. It symlinks the project, so edits take effect without reinstalling.
 2. Daemon changes: `systemctl --user restart fukugen`, then `journalctl --user -u fukugen -f`.
 3. Extension changes: Wayland cannot hot-reload extensions, so log out and back in.
+   On GNOME 42 to 44 run `./install.sh` again first: the Shell loads the converted copy in `build/`.
 4. Check state with `fukugen status`. After a restore, read `~/.local/state/fukugen/last-restore-report.txt`.
 
 ## Testing
 
-`tests/e2e.sh` starts a headless GNOME Shell on a private D-Bus:
+`python3 tests/test_daemon.py` takes a second and is safe to run anywhere. `tests/e2e.sh` starts a headless GNOME Shell on a private D-Bus:
 
     dbus-run-session -- tests/e2e.sh
 
-It is heavy. Do not run it while you are working on the same machine. Also check
+It tests this checkout, not the installed copy, and exits non-zero on failure. It is heavy. Do not run it while you are working on the same machine. Also check
 `systemctl --user list-units 'app-fukugen-*'` after any manual restore for leftover scopes.
 
 ## Code rules

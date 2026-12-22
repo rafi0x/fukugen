@@ -1,9 +1,20 @@
-.fukugen-header { padding-top: 8px; padding-bottom: 6px; }
+/* Neutral translucent greys work on light and dark menus. GNOME 47+ uses the accent color; older versions keep the blue. */
+.fukugen-header { padding-top: 8px; padding-bottom: 8px; min-width: 300px; }
 .fukugen-title { font-weight: bold; }
-.fukugen-sub { font-size: 0.9em; color: #9a9996; }
-.fukugen-dim { font-size: 0.9em; color: #9a9996; padding-left: 12px; }
-.fukugen-dot { width: 9px; height: 9px; border-radius: 5px; margin-right: 10px; }
-.fukugen-dot-ok { background-color: #57e389; }
-.fukugen-dot-warn { background-color: #ffa348; }
-.fukugen-dot-bad { background-color: #ed333b; }
+.fukugen-sub { font-size: 0.9em; }
+.fukugen-badge { width: 36px; height: 36px; border-radius: 18px; margin-right: 6px; color: #ffffff; background-color: #77767b; }
+.fukugen-badge-icon { icon-size: 20px; }
+.fukugen-badge-ok { background-color: #26804f; }
+.fukugen-badge-warn { background-color: #b35a00; }
+.fukugen-badge-bad { background-color: #c01c28; }
+.fukugen-actions { padding-top: 4px; padding-bottom: 4px; spacing: 8px; }
+.fukugen-button { border-radius: 10px; padding: 8px 12px; background-color: rgba(128, 128, 128, 0.22); }
+.fukugen-button:hover, .fukugen-button:focus { background-color: rgba(128, 128, 128, 0.38); }
+.fukugen-button:active { background-color: rgba(128, 128, 128, 0.5); }
+.fukugen-button-box { spacing: 8px; }
+.fukugen-primary { color: #ffffff; background-color: #1c71d8; background-color: -st-accent-color; }
+.fukugen-primary:hover, .fukugen-primary:focus { color: #ffffff; background-color: #3584e4; }
+.fukugen-primary:active { color: #ffffff; background-color: #1a5fb4; }
+.fukugen-card { border-radius: 12px; padding: 12px; background-color: rgba(128, 128, 128, 0.14); }
+.fukugen-card-buttons { spacing: 8px; padding-top: 10px; }
 .fukugen-icon-warn { color: #ffa348; }
