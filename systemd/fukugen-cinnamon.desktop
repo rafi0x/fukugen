@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Fukugen
+Comment=Starts the fukugen service with a Cinnamon session
+Exec=systemctl --user restart fukugen.service
+OnlyShowIn=X-Cinnamon;
+NoDisplay=true

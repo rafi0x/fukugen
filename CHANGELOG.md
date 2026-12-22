@@ -6,6 +6,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- Cinnamon 6 support (Linux Mint, Ubuntu Cinnamon): panel applet, service start at login, installer.
 - Support for GNOME 42 to 49, including Ubuntu 22.04.
 - VS Code extension that reopens the terminals of VS Code, Cursor, VSCodium and Windsurf and resumes what they ran.
 - More terminals: GNOME Terminal, GNOME Console, kitty, Alacritty, Ghostty, Tilix, Terminator, Xfce Terminal.
@@ -22,6 +23,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Restore finishes early when the only windows left are ones that cannot be reopened.
 
 ### Fixed
+- A monitor unplugged while windows are being placed can no longer crash the desktop.
+- With a fixed number of workspaces, restore no longer waits two minutes for a workspace that does not exist.
 - A previous session file damaged by a power cut no longer keeps every later session from being offered.
 - Restarting the service while the login screen or another user's session is open is no longer taken for a new login.
 - A wrong value in `config.json` falls back to its default instead of stopping the service, and the menu switches no

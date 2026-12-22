@@ -2,6 +2,7 @@
 """Checks of the pure logic, no desktop needed. Run: python3 tests/test_daemon.py"""
 import json
 import os
+import subprocess
 import sys
 import tempfile
 
@@ -43,6 +44,36 @@ with tempfile.TemporaryDirectory() as tmp:
 if os.getuid():
     table = {1: (0, "gnome-shell"), os.getpid(): (1, "gnome-shell")}
     assert f.Bus.session_key(None, table).endswith(f":{os.getpid()}")
+    # Cinnamon: its session process identifies the session, because Cinnamon itself can restart
+    kid = subprocess.Popen(["sleep", "9"])
+    assert f.Bus.session_key(None, {os.getpid(): (1, "cinnamon"), kid.pid: (1, "cinnamon-sessio")}).endswith(f":{kid.pid}")
+    kid.kill()
+    kid.wait()
+
+
+class FixedWorkspaces:
+    """Cinnamon: two workspaces that never grow."""
+    dynamic = False
+    placed = None
+
+    def windows(self):
+        return {"monitors": [{"index": 0, "x": 0, "y": 0, "w": 1280, "h": 720}], "n_workspaces": 2, "dynamic": self.dynamic,
+                "windows": [{"id": "1", "app_id": "a.desktop", "title": "t"}]}
+
+    def connectors(self): return {}
+
+    def place(self, spec):
+        self.placed = spec["workspace"]
+        return True
+
+
+# a window from workspace 5 goes to the last one at once when workspaces are fixed, but waits when GNOME can add more
+saved = [{"id": "9", "app_id": "a.desktop", "title": "t", "workspace": 4, "maximized": False, "fullscreen": False,
+          "connector": None, "w": 300, "h": 200, "rel_x": 0, "rel_y": 0}]
+bus = FixedWorkspaces()
+assert f.place_pass(bus, saved, {}, set(), clamp=False)[0] == 1 and bus.placed == 1
+bus.dynamic, bus.placed = True, None
+assert f.place_pass(bus, saved, {}, set(), clamp=False)[0] == 0 and bus.placed is None
 
 
 class FakeBus:

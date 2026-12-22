@@ -1,6 +1,6 @@
 # fukugen
 
-Restores your Ubuntu desktop after a power cut, crash or reboot, with one click.
+Restores your GNOME or Cinnamon desktop after a power cut, crash or reboot, with one click.
 It remembers which windows were open, on which monitor and workspace, and brings them back.
 
 Fukugen (復元) is Japanese for "restoration".
@@ -17,7 +17,7 @@ Fukugen (復元) is Japanese for "restoration".
 
 ## Requirements
 
-- Ubuntu 22.04 or newer (GNOME Shell 42 to 50)
+- GNOME Shell 42 to 50 (Ubuntu 22.04 or newer), or Cinnamon 6 (Linux Mint, Ubuntu Cinnamon)
 - Python 3 with PyGObject (`python3-gi`)
 - A systemd user session
 
@@ -30,6 +30,10 @@ the enabled list. Log out and back in once, because Wayland cannot hot-load exte
 
 GNOME 42 to 44 (Ubuntu 22.04) use an older extension format. The installer converts the extension into `build/` for them.
 Run `./install.sh` again after updating fukugen on those versions, and after upgrading Ubuntu to a new release.
+
+On Cinnamon the installer builds a panel applet from the same code into `build/cinnamon/`, adds it to the panel, and adds
+an autostart entry that starts the service at login. Run `./install.sh` again after updating fukugen. Cinnamon has a fixed
+number of workspaces: windows from a workspace that no longer exists go to the last one.
 
 The installer also adds a small extension to VS Code (and Cursor, VSCodium, Windsurf) that reopens their terminals.
 When several windows share one terminal process (GNOME Terminal, Ptyxis), the running program is only known if the
@@ -56,9 +60,9 @@ CLI:
     fukugen resume               # commands for VS Code terminals
     fukugen discard              # drop the saved session
 
-Hotkey: bind Super+Shift+R to `fukugen restore previous` (GNOME custom keybinding).
+Hotkey: bind Super+Shift+R to `fukugen restore previous` (custom shortcut in the keyboard settings).
 
-Shutdown: the daemon registers as a gnome-session client and saves before apps close. `PrepareForShutdown` covers
+Shutdown: the daemon registers as a gnome-session (or cinnamon-session) client and saves before apps close. `PrepareForShutdown` covers
 `sudo reboot`. A power cut relies on the 30 second snapshots.
 
 ## What is restored
@@ -105,7 +109,8 @@ State lives in `~/.local/state/fukugen/` (private, mode 0700):
 
 ## Troubleshooting
 
-- `fukugen status` shows `extension_up: false`: log out and in, then check `gnome-extensions info fukugen@fkg.local`.
+- `fukugen status` shows `extension_up: false`: log out and in, then check `gnome-extensions info fukugen@fkg.local`,
+  or on Cinnamon the Applets settings and `~/.xsession-errors`.
 - Service problems: `journalctl --user -u fukugen -n 60`.
 - Restore missed a window: read `last-restore-report.txt`.
 - Leftover launched apps: `systemctl --user list-units 'app-fukugen-*'`.
@@ -115,8 +120,10 @@ State lives in `~/.local/state/fukugen/` (private, mode 0700):
     systemctl --user disable --now fukugen.service
     rm ~/.config/systemd/user/fukugen.service ~/.local/bin/fukugen \
        ~/.local/share/gnome-shell/extensions/fukugen@fkg.local
+    rm -f ~/.config/autostart/fukugen-cinnamon.desktop ~/.local/share/cinnamon/applets/fukugen@fkg.local   # Cinnamon
     code --uninstall-extension fukugen.fukugen-terminals
     # then remove 'fukugen@fkg.local' from: gsettings get org.gnome.shell enabled-extensions
+    # on Cinnamon, remove the applet in the Applets settings first
 
 ## Contributing
 
