@@ -1,0 +1,12 @@
+{
+  "name": "fukugen-terminals",
+  "displayName": "Fukugen Terminals",
+  "description": "Reopens the terminals fukugen saved before a crash or reboot.",
+  "version": "0.1.0",
+  "publisher": "fukugen",
+  "license": "MIT",
+  "engines": {"vscode": "^1.75.0"},
+  "extensionKind": ["ui"],
+  "activationEvents": ["onStartupFinished"],
+  "main": "./extension.js"
+}

@@ -1,0 +1,99 @@
+#!/usr/bin/python3
+"""Checks of the pure logic, no desktop needed. Run: python3 tests/test_daemon.py"""
+import json
+import os
+import sys
+import tempfile
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "daemon"))
+import fukugen as f  # noqa: E402
+
+# every terminal opens in the folder, and runs the command through the login shell
+for app, args in f.TERMINALS.items():
+    assert any("/some dir" in a for a in args("/some dir")), app
+    assert "{cwd}" not in " ".join(args("/x")), app
+    with_cmd = args("/x", "echo hi")
+    assert len(with_cmd) > len(args("/x")) and "echo hi" in " ".join(with_cmd) and f.LOGIN_SHELL in " ".join(with_cmd), app
+
+assert all(f.VSCODE_LIKE.match(a + ".desktop") for a in ("code", "code-insiders", "code_code", "cursor", "codium", "windsurf"))
+assert not f.VSCODE_LIKE.match("com.example.unicode.desktop")
+assert f.SELF_RESTORING.match("jetbrains-idea-ce.desktop") and not f.SELF_RESTORING.match("org.gnome.Evince.desktop")
+
+with tempfile.TemporaryDirectory() as tmp:
+    # documents: the longest matching name wins, files that are gone are ignored
+    docs = [os.path.join(tmp, n) for n in ("report.odt", "my report.odt", "gone.pdf")]
+    for d in docs[:2]:
+        open(d, "w").close()
+    f.recent_files = lambda: docs
+    assert f.document_for("my report.odt - LibreOffice Writer") == docs[1]
+    assert f.document_for("report.odt - LibreOffice Writer") == docs[0]
+    assert f.document_for("gone.pdf") is None and f.document_for(None) is None
+    assert f.carry_args({"cmdline": ["soffice", docs[0]], "document": docs[1]}) == [docs[1]]
+    assert f.carry_args({"cmdline": ["evince", docs[0]]}) == [docs[0]]
+
+    # VS Code terminals: safe commands are marked, idle terminals are kept, commands with newlines are dropped
+    f.STATE, f.RESUME_FILE = tmp, os.path.join(tmp, "vscode-resume.txt")
+    term = lambda kind, *cmd: {"cwd": "/w", "fg": {"kind": kind, "argv": list(cmd), "cmd": list(cmd)}}
+    n = f.write_vscode_offers({"code_terminals": [term("dev", "npm", "run", "dev"), {"cwd": "/w", "fg": None},
+                                                  term("other", "rm", "a b"), term("dev", "x\ny")]}, f.DEFAULTS)
+    assert n == 4
+    assert open(f.RESUME_FILE).read() == "0\t1\t/w\tnpm run dev\n1\t0\t/w\t\n2\t0\t/w\trm 'a b'\n3\t0\t/w\t\n"
+
+# a GNOME Shell of another user (here pid 1, root) does not identify our session
+if os.getuid():
+    table = {1: (0, "gnome-shell"), os.getpid(): (1, "gnome-shell")}
+    assert f.Bus.session_key(None, table).endswith(f":{os.getpid()}")
+
+
+class FakeBus:
+    def session_key(self, _table=None): return "new"
+
+
+def service(tmp, current=None, previous=None, conf=None):
+    """A Service on an empty state folder holding only the given files."""
+    f.STATE = tempfile.mkdtemp(dir=tmp)
+    f.TMPBAK, f.CURRENT, f.PREVIOUS, f.CONF = (os.path.join(f.STATE, n) for n in ("t", "current", "previous", "conf"))
+    for path, text in ((f.CURRENT, current), (f.PREVIOUS, previous), (f.CONF, conf)):
+        if text is not None:
+            with open(path, "w") as out:
+                out.write(text)
+    f.Bus = FakeBus
+    return f.Service()
+
+
+def session(n, key="old"):
+    return json.dumps({"session_key": key, "saved_at": "2026-01-01T00:00:00", "windows": [{}] * n})
+
+
+with tempfile.TemporaryDirectory() as tmp:
+    previous = lambda: (f.Service._meta(f.PREVIOUS) or {}).get("windows")
+    for current, prev, expected in ((session(5), None, 5), (session(5, "new"), None, None), (session(1), session(7), 7),
+                                    (session(5), '{"windows": [{', 5),     # damaged by a power cut
+                                    ('{"windows": [{', session(7), 7), ("[]", None, None)):
+        service(tmp, current, prev)
+        assert previous() == expected, (current, prev, previous())
+
+    # a wrong setting falls back to its default instead of stopping the service
+    for text, interval in (('{"interval": "30"}', 30), ('{"interval": null}', 30), ('{"interval": 0}', 5), ("[]", 30),
+                           ('{"interval": 60}', 60)):
+        assert service(tmp, conf=text).conf["interval"] == interval, text
+
+    # the menu switches must not wipe a config.json that has a typo
+    s = service(tmp, conf='{"interval": 60,}')
+    try:
+        s.set_option("backup_tmp", False)
+        raise AssertionError("no error")
+    except ValueError:
+        assert s.conf["backup_tmp"] and open(f.CONF).read() == '{"interval": 60,}'
+    s = service(tmp, conf='{"interval": 60}')
+    s.set_option("backup_tmp", False)
+    assert json.load(open(f.CONF)) == {"interval": 60, "backup_tmp": False}
+
+# a monitor that is gone and a window larger than the one left
+t = f.target_for({"workspace": 0, "maximized": False, "fullscreen": False, "connector": "GONE", "w": 4000, "h": 3000,
+                  "rel_x": 3000, "rel_y": -50}, [{"index": 0, "x": 0, "y": 0, "w": 1280, "h": 720}], {})
+assert (t["x"], t["y"], t["w"], t["h"]) == (0, 0, 1280, 720)
+
+# an app without a .desktop file must not raise: that used to abort the whole restore
+assert f.desktop_id("no.such.App.desktop") is None and f.launch("no.such.App.desktop") is False
+print("ok")

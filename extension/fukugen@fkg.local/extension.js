@@ -5,6 +5,7 @@ import Meta from 'gi://Meta';
 import Shell from 'gi://Shell';
 import St from 'gi://St';
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
+import * as Animation from 'resource:///org/gnome/shell/ui/animation.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
@@ -24,6 +25,9 @@ const SHELL_XML = `
     </method>
   </interface>
 </node>`;
+
+const DIM = 180;     // opacity of secondary text: works on light and dark menus
+const count = n => `${n} window${n === 1 ? '' : 's'}`;
 
 function isMaximized(w) {
     if (typeof w.is_maximized === 'function')
@@ -48,6 +52,7 @@ export default class FukugenExtension extends Extension {
 
         this._cancel = new Gio.Cancellable();
         this._timeouts = new Set();
+        this._noteUntil = 0;
         try {
             this._buildUi();
             this._refreshStatus();
@@ -63,6 +68,9 @@ export default class FukugenExtension extends Extension {
         for (const id of this._timeouts ?? [])
             GLib.source_remove(id);
         this._timeouts = null;
+        this._starting = this._saving = false;     // the screen lock disables us at any moment; do not leave buttons dead
+        this._noteUntil = 0;
+        this._discardArmed = false;
         this._button?.destroy();
         this._button = null;
         if (this._ownerId) {
@@ -89,45 +97,42 @@ export default class FukugenExtension extends Extension {
 
         const menu = this._button.menu;
 
-        // Header: status dot, title, and a one line summary.
-        const header = new PopupMenu.PopupBaseMenuItem({reactive: false, can_focus: false});
-        header.add_style_class_name('fukugen-header');
-        this._dot = new St.Widget({style_class: 'fukugen-dot fukugen-dot-bad', y_align: Clutter.ActorAlign.CENTER});
-        const col = new St.BoxLayout({vertical: true, x_expand: true});
+        // Header: tinted badge, title, and a one line summary.
+        this._badge = new St.Bin({style_class: 'fukugen-badge', y_align: Clutter.ActorAlign.CENTER,
+            child: new St.Icon({...iconProps, style_class: 'fukugen-badge-icon'})});
+        const col = new St.BoxLayout({vertical: true, x_expand: true, y_align: Clutter.ActorAlign.CENTER});
         col.add_child(new St.Label({text: 'Fukugen', style_class: 'fukugen-title'}));
-        this._summary = new St.Label({text: 'Checking...', style_class: 'fukugen-sub'});
+        this._summary = new St.Label({text: 'Checking...', style_class: 'fukugen-sub', opacity: DIM});
         col.add_child(this._summary);
-        header.add_child(this._dot);
-        header.add_child(col);
-        menu.addMenuItem(header);
-        menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
+        this._row(menu, 'fukugen-header', this._badge, col);
 
-        // Actions
-        this._saveItem = this._actionItem('Save now', 'document-save-symbolic', () => {
-            this._summary.text = 'Saving...';
-            this._daemon('Save', null, 12000, (msg, err) => {
-                if (err && this._summary)
-                    this._summary.text = this._downText(err);
-                else
-                    this._refreshStatus();
-            });
-        });
-        menu.addMenuItem(this._saveItem);
+        // Main actions. Plain buttons do not close the menu, so the result is visible right here.
+        this._saveBtn = this._makeButton('Save now', 'document-save-symbolic', () => this._save(), 'fukugen-primary');
+        this._spinner = new Animation.Spinner(16, {animate: true, hideOnStop: true});
+        this._saveBtn.child.insert_child_at_index(this._spinner, 0);
+        this._currentBtn = this._makeButton('Restore latest', 'view-refresh-symbolic', () => this._restore('current'));
+        this._actions = this._row(menu, 'fukugen-actions', this._saveBtn, this._currentBtn);
 
-        this._prevItem = this._actionItem('Restore saved session', 'document-revert-symbolic', () =>
-            this._restore('previous'));
-        this._prevInfo = new St.Label({text: '', style_class: 'fukugen-dim', y_align: Clutter.ActorAlign.CENTER});
-        this._prevItem.add_child(this._prevInfo);
-        menu.addMenuItem(this._prevItem);
+        // Only shown when the service is not reachable.
+        this._startBtn = this._makeButton('Start service', 'media-playback-start-symbolic',
+            () => this._startService(), 'fukugen-primary');
+        this._startRow = this._row(menu, 'fukugen-actions', this._startBtn);
+        this._startRow.visible = false;
 
-        this._currentItem = this._actionItem('Restore latest snapshot', 'view-refresh-symbolic', () =>
-            this._restore('current'));
-        menu.addMenuItem(this._currentItem);
-
-        this._discardItem = this._actionItem('Discard saved session', 'edit-delete-symbolic', () =>
-            this._daemon('Discard', null, 4000, () => this._refreshStatus()));
-        this._discardItem.visible = false;
-        menu.addMenuItem(this._discardItem);
+        // Only shown while a session from before the last reboot waits to be restored.
+        const card = new St.BoxLayout({vertical: true, x_expand: true, style_class: 'fukugen-card'});
+        card.add_child(new St.Label({text: 'Previous session', style_class: 'fukugen-title'}));
+        this._prevInfo = new St.Label({text: '', style_class: 'fukugen-sub', opacity: DIM});
+        card.add_child(this._prevInfo);
+        const cardButtons = new St.BoxLayout({style_class: 'fukugen-card-buttons'});
+        this._prevBtn = this._makeButton('Restore', 'document-revert-symbolic',
+            () => this._restore('previous'), 'fukugen-primary');
+        this._discardBtn = this._makeButton('Discard', 'user-trash-symbolic', () => this._discard());
+        cardButtons.add_child(this._prevBtn);
+        cardButtons.add_child(this._discardBtn);
+        card.add_child(cardButtons);
+        this._prevRow = this._row(menu, 'fukugen-actions', card);
+        this._prevRow.visible = false;
         menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
 
         // Options
@@ -137,10 +142,10 @@ export default class FukugenExtension extends Extension {
         menu.addMenuItem(this._autoRestore);
         menu.addMenuItem(this._backupTmp);
 
-        // Only shown when the service is not reachable.
-        this._startItem = this._actionItem('Start service', 'media-playback-start-symbolic', () => this._startService());
-        this._startItem.visible = false;
-        menu.addMenuItem(this._startItem);
+        // Only shown while the service runs. It starts again at the next login.
+        this._stopBtn = this._makeButton('Stop service', 'media-playback-stop-symbolic', () => this._stopService());
+        this._stopRow = this._row(menu, 'fukugen-actions', this._stopBtn);
+        this._stopRow.visible = false;
 
         menu.connect('open-state-changed', (_m, open) => {
             this._stopLiveRefresh();
@@ -155,10 +160,88 @@ export default class FukugenExtension extends Extension {
         Main.panel.addToStatusArea('fukugen', this._button);
     }
 
-    _actionItem(label, iconName, cb) {
-        const item = new PopupMenu.PopupImageMenuItem(label, iconName);
-        item.connect('activate', cb);
+    // A menu row that is only a container: its children do the work.
+    _row(menu, styleClass, ...children) {
+        const item = new PopupMenu.PopupBaseMenuItem({reactive: false, can_focus: false});
+        item.remove_style_pseudo_class('insensitive');      // GNOME 42 greys out the text of non-reactive rows
+        item.add_style_class_name(styleClass);
+        for (const c of children)
+            item.add_child(c);
+        menu.addMenuItem(item);
         return item;
+    }
+
+    _makeButton(label, iconName, cb, extraClass = '') {
+        const box = new St.BoxLayout({style_class: 'fukugen-button-box', x_align: Clutter.ActorAlign.CENTER});
+        const btn = new St.Button({style_class: `fukugen-button ${extraClass}`, child: box,
+            can_focus: true, x_expand: true, accessible_name: label});
+        btn.icon = new St.Icon({icon_name: iconName, style_class: 'popup-menu-icon'});
+        btn.text = new St.Label({text: label, y_align: Clutter.ActorAlign.CENTER});
+        box.add_child(btn.icon);
+        box.add_child(btn.text);
+        btn.connect('clicked', cb);
+        return btn;
+    }
+
+    _setLabel(btn, label, iconName) {
+        btn.text.text = btn.accessible_name = label;
+        btn.icon.icon_name = iconName;
+    }
+
+    _setEnabled(btn, on) {
+        btn.reactive = btn.can_focus = on;
+        btn.opacity = on ? 255 : 110;
+    }
+
+    // Show a message in the header for a few seconds; status refreshes do not overwrite it.
+    _note(text) {
+        this._summary.text = text;
+        this._noteUntil = GLib.get_monotonic_time() + 5000000;
+    }
+
+    _save() {
+        if (this._saving)
+            return;
+        this._saving = true;
+        this._setEnabled(this._saveBtn, false);
+        this._setLabel(this._saveBtn, 'Saving...', 'document-save-symbolic');
+        this._saveBtn.icon.hide();
+        this._spinner.play();
+        this._daemon('Save', null, 20000, (msg, err) => {
+            const ok = !err && msg.startsWith('saved');
+            this._spinner.stop();
+            this._saveBtn.icon.show();
+            this._setLabel(this._saveBtn, ok ? 'Saved' : 'Not saved', ok ? 'object-select-symbolic' : 'dialog-warning-symbolic');
+            if (!ok) {
+                const why = err ? this._downText(err) : `Not saved: ${msg}`;
+                this._note(why);
+                if (!this._button.menu.isOpen)
+                    this._toast(why);
+            }
+            this._later(2, () => {
+                this._saving = false;
+                this._setLabel(this._saveBtn, 'Save now', 'document-save-symbolic');
+                this._refreshStatus();
+            });
+            this._refreshStatus();
+        });
+    }
+
+    // Discarding cannot be undone, so it takes a second click.
+    _discard() {
+        if (!this._discardArmed) {
+            this._discardArmed = true;
+            this._setLabel(this._discardBtn, 'Sure?', 'user-trash-symbolic');
+            this._later(3, () => this._disarmDiscard());
+            return;
+        }
+        this._disarmDiscard();
+        this._daemon('Discard', null, 4000, () => this._refreshStatus());
+    }
+
+    _disarmDiscard() {
+        this._discardArmed = false;
+        this._setLabel(this._discardBtn, 'Discard', 'user-trash-symbolic');
     }
 
     _switchItem(label, key) {
@@ -187,35 +270,54 @@ export default class FukugenExtension extends Extension {
         }
     }
 
+    // Runs systemctl on our service. done(problem): null on success, else the reason.
+    _systemctl(verb, done) {
+        let proc;
+        try {
+            proc = Gio.Subprocess.new(['systemctl', '--user', verb, 'fukugen.service'],
+                Gio.SubprocessFlags.STDERR_PIPE);
+        } catch (e) {
+            done(e.message);
+            return;
+        }
+        proc.communicate_utf8_async(null, this._cancel, (p, res) => {
+            let problem = null;
+            try {
+                const [, , stderr] = p.communicate_utf8_finish(res);
+                if (!p.get_successful())
+                    problem = (stderr || 'systemctl failed').trim().slice(0, 120);
+            } catch (e) {
+                if (e.matches?.(Gio.IOErrorEnum, Gio.IOErrorEnum.CANCELLED))
+                    return;
+                problem = e.message;
+            }
+            done(problem);
+        });
+    }
+
     // "restart" rather than "start": it also replaces a daemon that is alive but not answering.
     _startService() {
         if (this._starting)
             return;
         this._starting = true;
-        this._startItem.setSensitive(false);
-        this._summary.text = 'Starting the service...';
-        let proc;
-        try {
-            proc = Gio.Subprocess.new(['systemctl', '--user', 'restart', 'fukugen.service'],
-                Gio.SubprocessFlags.STDERR_PIPE);
-        } catch (e) {
-            this._finishStart(`Could not start the service: ${e.message}`);
-            return;
-        }
-        proc.communicate_utf8_async(null, this._cancel, (p, res) => {
-            try {
-                const [, , stderr] = p.communicate_utf8_finish(res);
-                if (!p.get_successful()) {
-                    this._finishStart(`Could not start the service: ${(stderr || 'systemctl failed').trim().slice(0, 120)}`);
-                    return;
-                }
-            } catch (e) {
-                if (e.matches?.(Gio.IOErrorEnum, Gio.IOErrorEnum.CANCELLED))
-                    return;
-                this._finishStart(`Could not start the service: ${e.message}`);
-                return;
-            }
-            this._pollUntilUp(8);
+        this._setEnabled(this._startBtn, false);
+        this._note('Starting the service...');
+        this._systemctl('restart', problem => {
+            if (problem)
+                this._finishStart(`Could not start the service: ${problem}`);
+            else
+                this._pollUntilUp(8);
+        });
+    }
+
+    _stopService() {
+        this._setEnabled(this._stopBtn, false);
+        this._note('Stopping the service...');
+        this._systemctl('stop', problem => {
+            this._noteUntil = 0;
+            if (problem)
+                this._toast(`Could not stop the service: ${problem}`);
+            this._refreshStatus();
         });
     }
 
@@ -236,7 +338,8 @@ export default class FukugenExtension extends Extension {
 
     _finishStart(problem) {
         this._starting = false;
-        this._startItem?.setSensitive(true);
+        this._noteUntil = 0;
+        this._setEnabled(this._startBtn, true);
         if (problem)
             this._toast(problem);
         this._refreshStatus();
@@ -260,42 +363,37 @@ export default class FukugenExtension extends Extension {
     _applyStatus(st) {
         if (!this._button)
             return;
-        const setDot = kind => {
-            this._dot.style_class = `fukugen-dot fukugen-dot-${kind}`;
+        const show = (kind, text) => {
+            this._badge.style_class = `fukugen-badge fukugen-badge-${kind}`;
             this._icon.style_class = kind === 'ok' ? 'system-status-icon' : 'system-status-icon fukugen-icon-warn';
+            if (GLib.get_monotonic_time() > this._noteUntil)
+                this._summary.text = text;
         };
+        this._startRow.visible = !st;
+        this._actions.visible = this._stopRow.visible = !!st;
+        this._prevRow.visible = !!st?.previous;
+        this._autoRestore.setSensitive(!!st);
+        this._backupTmp.setSensitive(!!st);
         if (!st) {
-            setDot('bad');
-            this._summary.text = 'Service is not running. Click "Start service".';
-            this._startItem.visible = true;
-            for (const i of [this._saveItem, this._prevItem, this._currentItem])
-                i.setSensitive(false);
+            show('bad', 'Service is not running, nothing is saved');
             return;
         }
-        this._startItem.visible = false;
-        this._saveItem.setSensitive(true);
-        this._currentItem.setSensitive(true);
-        if (!st.extension_up) {
-            setDot('warn');
-            this._summary.text = 'Window sensor not connected (log out and back in)';
-        } else if (st.restoring) {
-            setDot('warn');
-            this._summary.text = 'Restoring your session...';
-        } else if (st.last_error) {
-            setDot('warn');
-            this._summary.text = `Last save failed: ${String(st.last_error).slice(0, 60)}`;
-        } else {
-            setDot(st.previous ? 'warn' : 'ok');
-            this._summary.text = st.previous
-                ? `Saved session waiting · ${st.previous.windows} windows`
-                : st.last_save
-                ? `Saved ${this._ago(st.last_save)} · ${st.windows} windows`
-                : 'Waiting for the first save';
-        }
-        const prev = st.previous;
-        this._prevItem.setSensitive(!!prev && !st.restoring);
-        this._prevInfo.text = prev ? `${prev.windows} windows · ${this._ago(prev.saved_at)}` : 'none waiting';
-        this._discardItem.visible = !!prev;
+        const saved = st.last_save ? `Saved ${this._ago(st.last_save)} · ${count(st.windows)}` : 'Waiting for the first save';
+        if (!st.extension_up)
+            show('warn', 'Window sensor not connected (log out and back in)');
+        else if (st.restoring)
+            show('warn', 'Restoring your session...');
+        else if (st.last_error)
+            show('warn', `Last save failed: ${String(st.last_error).slice(0, 60)}`);
+        else
+            show(st.previous ? 'warn' : 'ok', saved);
+        this._setEnabled(this._saveBtn, !st.restoring && !this._saving);
+        this._setEnabled(this._currentBtn, !st.restoring && !!st.last_save);
+        this._setEnabled(this._prevBtn, !st.restoring);
+        this._setEnabled(this._discardBtn, !st.restoring);
+        this._setEnabled(this._stopBtn, !st.restoring);
+        if (st.previous)
+            this._prevInfo.text = `${count(st.previous.windows)} · ${this._ago(st.previous.saved_at)}`;
         this._syncing = true;
         this._autoRestore.setToggleState(!!st.auto_restore);
         this._backupTmp.setToggleState(!!st.backup_tmp);

@@ -9,6 +9,7 @@ import glob
 import hashlib
 import json
 import os
+import pwd
 import re
 import shlex
 import shutil
@@ -37,7 +38,6 @@ CONF = os.path.join(HOME, ".config/fukugen/config.json")
 CURRENT = os.path.join(STATE, "current.json")
 PREVIOUS = os.path.join(STATE, "previous.json")
 RESUME_FILE = os.path.join(STATE, "vscode-resume.txt")
-CHROME_DIR = os.path.join(HOME, ".config/google-chrome")
 
 DEFAULTS = {
     "interval": 30,              # seconds between snapshots
@@ -56,23 +56,59 @@ DEFAULTS = {
     ],
 }
 
-SHELL_TARGETS = [("local.fkg.FukugenShell", "/local/fkg/FukugenShell")]
+SHELL_NAME, SHELL_PATH = "local.fkg.FukugenShell", "/local/fkg/FukugenShell"
 OWN_NAME, OWN_PATH = "local.fkg.Fukugen", "/local/fkg/Fukugen"
 
+# VS Code and its forks: their built-in terminals are saved too, and reopened by the companion extension in vscode/.
+VSCODE_LIKE = re.compile(r"^(code|code-insiders|code_code|code-insiders_code-insiders|codium|vscodium|cursor|windsurf"
+                         r"|com\.visualstudio\.code|com\.vscodium\.codium)\.desktop$", re.I)
 # Apps that are single-instance and restore their own windows: launch ONCE.
-SELF_RESTORING = {
-    "code.desktop": [],
-    "code-insiders.desktop": [],
+SELF_RESTORING = re.compile(r"^(jetbrains-.*|com\.jetbrains\..*|.*_(intellij-idea|pycharm|webstorm|phpstorm|goland|clion|rider).*"
+                            r"|sublime_text|dev\.zed\.Zed)\.desktop$", re.I)
+# Chromium based browsers: desktop id -> (profile folder below HOME, name at the end of window titles).
+_CHROME, _CHROMIUM = (".config/google-chrome", "Google Chrome"), (".config/chromium", "Chromium")
+_BRAVE, _EDGE = (".config/BraveSoftware/Brave-Browser", "Brave"), (".config/microsoft-edge", "Microsoft\u200b? Edge")
+CHROMIUM = {
+    "google-chrome.desktop": _CHROME, "google-chrome-stable.desktop": _CHROME, "com.google.Chrome.desktop": _CHROME,
+    "chromium.desktop": _CHROMIUM, "chromium-browser.desktop": _CHROMIUM,
+    "chromium_chromium.desktop": ("snap/chromium/common/chromium", "Chromium"),
+    "brave-browser.desktop": _BRAVE, "com.brave.Browser.desktop": _BRAVE,
+    "microsoft-edge.desktop": _EDGE, "com.microsoft.Edge.desktop": _EDGE,
+    "vivaldi-stable.desktop": (".config/vivaldi", "Vivaldi"),
 }
-# Terminal apps: desktop id -> arguments that open a NEW window in a given directory.
-def _wrap(script):
-    return f"{script}; exec zsh"
 
+LOGIN_SHELL = pwd.getpwuid(os.getuid()).pw_shell or "/bin/sh"
+
+
+def _shell_argv(script):
+    """Run script in the user's own interactive shell and leave that shell open afterwards."""
+    return [LOGIN_SHELL, "-ic", f"{script}; exec {shlex.quote(LOGIN_SHELL)}"]
+
+
+def _terminal(*new_window, run=("-e",), quote=False):
+    """Builds args(cwd, script): new_window opens a window in {cwd}, run comes before the command.
+    quote: this terminal takes the whole command as one string."""
+    def args(cwd, script=None):
+        out = [a.replace("{cwd}", cwd) for a in new_window]
+        if script:
+            argv = _shell_argv(script)
+            out += [*run, shlex.join(argv)] if quote else [*run, *argv]
+        return out
+    return args
+
+
+# Terminal apps: desktop id -> arguments that open a NEW window in a given directory.
 TERMINALS = {
-    "org.gnome.Ptyxis.desktop": lambda cwd, script=None: ["--new-window", "-d", cwd] + (
-        ["-x", f"zsh -ic {shlex.quote(_wrap(script))}"] if script else []),
-    "org.kde.konsole.desktop": lambda cwd, script=None: ["--separate", "--workdir", cwd] + (
-        ["-e", "zsh", "-ic", _wrap(script)] if script else []),
+    "org.gnome.Ptyxis.desktop": _terminal("--new-window", "-d", "{cwd}", run=("-x",), quote=True),
+    "org.gnome.Terminal.desktop": _terminal("--window", "--working-directory={cwd}", run=("--",)),
+    "org.gnome.Console.desktop": _terminal("--working-directory={cwd}", run=("--",)),
+    "org.kde.konsole.desktop": _terminal("--separate", "--workdir", "{cwd}"),
+    "kitty.desktop": _terminal("--directory", "{cwd}", run=()),
+    "Alacritty.desktop": _terminal("--working-directory", "{cwd}"),
+    "com.mitchellh.ghostty.desktop": _terminal("--gtk-single-instance=false", "--working-directory={cwd}"),
+    "com.gexperts.Tilix.desktop": _terminal("--working-directory={cwd}", quote=True),
+    "terminator.desktop": _terminal("--working-directory={cwd}", run=("-x",)),
+    "xfce4-terminal.desktop": _terminal("--working-directory={cwd}", run=("-x",)),
 }
 SHELLS = ("zsh", "bash", "fish")
 
@@ -96,7 +132,13 @@ def load_conf():
     c = dict(DEFAULTS)
     try:
         with open(CONF) as f:
-            c.update(json.load(f))
+            user = json.load(f)
+        for k, v in user.items():       # a value of the wrong type would crash the service at every start
+            if k in DEFAULTS and type(v) is not type(DEFAULTS[k]):
+                log(f"config: ignoring {k}={v!r}, expected {type(DEFAULTS[k]).__name__}")
+            else:
+                c[k] = v
+        c["interval"] = max(5, c["interval"])
     except FileNotFoundError:
         os.makedirs(os.path.dirname(CONF), exist_ok=True)
         with open(CONF, "w") as f:
@@ -155,6 +197,13 @@ def proc_table():
     return table
 
 
+def own_process(pid):
+    try:
+        return os.stat(f"/proc/{pid}").st_uid == os.getuid()
+    except OSError:
+        return False
+
+
 def descendants(roots, table):
     """roots plus every process below them."""
     kids = {}
@@ -169,36 +218,6 @@ def descendants(roots, table):
     return out
 
 
-def terminal_shells(table):
-    """Interactive shells living under the Ptyxis agent, oldest first."""
-    agents = [p for p, (_pp, c) in table.items() if c == "ptyxis-agent"]
-    shells = []
-    for p in descendants(agents, table):
-        if table[p][1] in SHELLS:
-            try:
-                shells.append({"pid": p, "cwd": os.readlink(f"/proc/{p}/cwd")})
-            except OSError:
-                pass
-    return sorted(shells, key=lambda s_: s_["pid"])
-
-
-def vscode_folders(app_id):
-    d = "Code - Insiders" if "insiders" in app_id else "Code"
-    path = os.path.join(HOME, ".config", d, "User/globalStorage/storage.json")
-    out = []
-    try:
-        with open(path) as f:
-            st = json.load(f).get("windowsState", {})
-        wins = ([st["lastActiveWindow"]] if st.get("lastActiveWindow") else []) + st.get("openedWindows", [])
-        for w in wins:
-            f_ = w.get("folder") or (w.get("workspaceIdentifier") or {}).get("configURIPath")
-            if f_:
-                out.append(f_)
-    except Exception:
-        pass
-    return out
-
-
 # ---------------------------------------------------------------- bus helpers
 class Bus:
     def __init__(self):
@@ -208,36 +227,27 @@ class Bus:
         return self.conn.call_sync(name, path, iface, method, params, None,
                                    Gio.DBusCallFlags.NONE, timeout, None)
 
-    def session_key(self):
+    def session_key(self, table=None):
         """boot id + gnome-shell pid: changes on reboot and on logout/login, stable across daemon restarts."""
         boot = open("/proc/sys/kernel/random/boot_id").read().strip()
-        shells = [p for p, (_pp, c) in proc_table().items() if c == "gnome-shell"]
+        shells = [p for p, (_pp, c) in (table or proc_table()).items()
+                  if c == "gnome-shell" and own_process(p)]     # not the login screen's or another user's
         return f"{boot}:{min(shells)}" if shells else boot
 
-    def _target(self):
-        """(bus name, object path) of whichever window-bridge extension is currently loaded."""
-        for name, path in SHELL_TARGETS:
-            try:
-                r = self.call("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
-                              "NameHasOwner", GLib.Variant("(s)", (name,)))
-                if r.unpack()[0]:
-                    return name, path
-            except GLib.Error:
-                pass
-        return None
-
     def shell_up(self):
-        return self._target() is not None
+        """Is the window-bridge extension currently loaded?"""
+        try:
+            return self.call("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
+                             "NameHasOwner", GLib.Variant("(s)", (SHELL_NAME,))).unpack()[0]
+        except GLib.Error:
+            return False
 
     def windows(self):
-        name, path = self._target() or SHELL_TARGETS[0]
-        r = self.call(name, path, name, "GetWindows")
-        return json.loads(r.unpack()[0])
+        return json.loads(self.call(SHELL_NAME, SHELL_PATH, SHELL_NAME, "GetWindows").unpack()[0])
 
     def place(self, spec):
-        name, path = self._target() or SHELL_TARGETS[0]
-        r = self.call(name, path, name, "PlaceWindow", GLib.Variant("(s)", (json.dumps(spec),)))
-        return r.unpack()[0]
+        return self.call(SHELL_NAME, SHELL_PATH, SHELL_NAME, "PlaceWindow",
+                         GLib.Variant("(s)", (json.dumps(spec),))).unpack()[0]
 
     def connectors(self):
         """{connector: (x, y)} for the logical monitors currently active."""
@@ -258,7 +268,7 @@ class Bus:
 
 # ---------------------------------------------------------------- snapshot
 def cwd_from_title(w):
-    """Ptyxis titles look like 'user@host:~/dir'; recover the directory from that."""
+    """Shell titles look like 'user@host:~/dir'; recover the directory from that."""
     m = re.match(r"^[^@\s]+@[^:\s]+:(.+)$", w.get("title") or "")
     if not m:
         return None
@@ -270,7 +280,7 @@ def stat_fields(pid):
     try:
         with open(f"/proc/{pid}/stat", "rb") as f:
             r = f.read().rpartition(b")")[2].split()
-        return {"ppid": int(r[1]), "pgrp": int(r[2]), "tpgid": int(r[5]), "start": int(r[19])}
+        return {"ppid": int(r[1]), "pgrp": int(r[2]), "session": int(r[3]), "tpgid": int(r[5]), "start": int(r[19])}
     except (OSError, IndexError, ValueError):
         return None
 
@@ -408,51 +418,97 @@ def build_resume_script(fg, conf, offer=False):
     return None
 
 
-def shell_candidates(pid, table):
+def shell_candidates(roots, table):
+    """[(pid, cwd)] of the shells a person sees in a terminal below roots, oldest first. Helper shells that programs
+    start for themselves have no terminal, are not session leaders, or run a single `-c` command."""
     out = []
-    for q in sorted(descendants([pid], table)):
-        if table.get(q, (0, ""))[1] in SHELLS:
-            try:
-                out.append((q, os.readlink(f"/proc/{q}/cwd")))
-            except OSError:
-                pass
+    for q in sorted(descendants(roots, table)):
+        if table.get(q, (0, ""))[1] not in SHELLS:
+            continue
+        st = stat_fields(q)
+        if not st or st["session"] != q or st["tpgid"] <= 0 or "-c" in proc_cmdline(q):
+            continue
+        try:
+            out.append((q, os.readlink(f"/proc/{q}/cwd")))
+        except OSError:
+            pass
     return out
 
 
-def terminal_info(w, table, conf):
-    """cwd plus foreground program of a terminal window. Konsole has one process per window, so read its
-    shells directly; Ptyxis shares one server, so only the directory (from the title) is known."""
-    info = {"cwd": None, "tab_cwds": [], "fg": None}
-    if w.get("app_id") == "org.kde.konsole.desktop" and w.get("pid"):
-        shells = shell_candidates(w["pid"], table)
-        if shells:
-            m = re.match(r"^(.*?)\s:\s", w.get("title") or "")
-            name = m.group(1) if m else None
-            pick = next((sh for sh in shells if name and os.path.basename(sh[1].rstrip("/")) == name), shells[0])
-            info.update(cwd=pick[1], tab_cwds=[c for _p, c in shells], fg=foreground(pick[0], conf))
-            return info
-    info["cwd"] = cwd_from_title(w)
-    return info
+def terminal_details(wins, table, conf):
+    """Fill in cwd and fg (foreground program) of terminal windows. A process that owns a single window is read
+    directly. When one server owns several windows, only the title tells which shell belongs to which window."""
+    groups = {}
+    for w in wins:
+        if w.get("app_id") in TERMINALS and w.get("pid"):
+            groups.setdefault(w["pid"], []).append(w)
+    for pid, ws in groups.items():
+        # Ptyxis runs its shells under a separate agent process
+        shells = shell_candidates([pid], table) or (
+            shell_candidates([p for p, (_pp, c) in table.items() if c == "ptyxis-agent"], table)
+            if ws[0]["app_id"] == "org.gnome.Ptyxis.desktop" else [])
+        if len(ws) == 1 and shells:
+            title = ws[0].get("title") or ""
+            path, m = cwd_from_title(ws[0]), re.match(r"^(.*?)\s:\s", title)     # Konsole: 'dir : program'
+            pick = next((s for s in shells if s[1] == path), None) or next(
+                (s for s in shells if m and os.path.basename(s[1].rstrip("/")) == m.group(1)), shells[0])
+            ws[0].update(cwd=pick[1], fg=foreground(pick[0], conf))
+            continue
+        for w in ws:
+            w["cwd"] = cwd_from_title(w)
+            same = [s for s in shells if s[1] == w["cwd"]]
+            if same:
+                shells.remove(same[0])
+                if len(same) == 1:
+                    w["fg"] = foreground(same[0][0], conf)
+        rest = [w for w in ws if not w["cwd"]]          # a program changed the title: use the shells left over
+        for w, s in zip(rest, shells):
+            w["cwd"] = s[1]
+            if len(rest) == len(shells) == 1:
+                w["fg"] = foreground(s[0], conf)
 
 
-CHROME_IDS = {"google-chrome.desktop", "com.google.Chrome.desktop", "google-chrome-stable.desktop"}
+def recent_files():
+    """Existing files from the desktop's recent documents list, which most document apps feed."""
+    path = os.path.join(HOME, ".local/share/recently-used.xbel")
+    try:
+        mtime = os.path.getmtime(path)
+        if _recent.get("mtime") != mtime:
+            bm = GLib.BookmarkFile.new()
+            bm.load_from_file(path)
+            uris = bm.get_uris()
+            uris = uris[0] if uris and isinstance(uris[0], list) else uris
+            _recent.update(mtime=mtime, files=[f for f in (Gio.File.new_for_uri(u).get_path() for u in uris) if f])
+        return _recent["files"]
+    except (OSError, GLib.Error):
+        return []
+
+
+def document_for(title):
+    """The recent file whose name is shown in a window title, or None."""
+    hits = [f for f in recent_files() if len(os.path.basename(f)) > 4 and os.path.basename(f) in (title or "")]
+    # the longest name wins ('my report.odt' over 'report.odt'), then the newest entry
+    return next((f for f in sorted(reversed(hits), key=lambda f: -len(os.path.basename(f))) if os.path.isfile(f)), None)
+
+
 INTERPRETERS = ("python", "python3", "node", "java", "sh", "bash", "zsh", "perl", "ruby")
 _blob_cache = {}
+_recent = {}
 
 
-def chrome_profiles():
-    """(profiles with open windows, all profiles) from Chrome's Local State."""
+def chrome_profiles(base):
+    """(profiles with open windows, all profiles) from the browser's Local State."""
     try:
-        with open(os.path.join(CHROME_DIR, "Local State")) as f:
+        with open(os.path.join(base, "Local State")) as f:
             prof = json.load(f)["profile"]
         return list(prof.get("last_active_profiles") or []), list(prof.get("info_cache", {}))
     except (OSError, ValueError, KeyError):
         return [], []
 
 
-def _session_blob(profile):
+def _session_blob(base, profile):
     """Tail of the newest session files of one profile (cached until the file changes)."""
-    files = glob.glob(os.path.join(CHROME_DIR, profile, "Sessions", "*"))
+    files = glob.glob(os.path.join(base, profile, "Sessions", "*"))
     files = sorted(files, key=lambda f: os.path.getmtime(f))[-2:]
     out = []
     for f in files:
@@ -471,15 +527,17 @@ def _session_blob(profile):
     return b"".join(out)
 
 
-def chrome_profile_for(title):
-    """Which Chrome profile owns a window? Chrome stores every tab title in its profile's session files."""
+def chrome_profile_for(app_id, title):
+    """Which browser profile owns a window? Chromium stores every tab title in its profile's session files."""
     t = re.sub(r"^\(\d+\)\s*", "", title or "")
-    t = re.sub(r"\s+-\s+Google Chrome.*$", "", t).strip()[:40]
+    folder, name = CHROMIUM[app_id]
+    base = os.path.join(HOME, folder)
+    t = re.sub(rf"\s+-\s+{name}.*$", "", t).strip()[:40]
     if len(t) < 4:
         return None
-    active, all_profiles = chrome_profiles()
+    active, all_profiles = chrome_profiles(base)
     cands = active or all_profiles
-    hits = [pr for pr in cands if (lambda b: t.encode("utf-16le") in b or t.encode() in b)(_session_blob(pr))]
+    hits = [pr for pr in cands if (lambda b: t.encode("utf-16le") in b or t.encode() in b)(_session_blob(base, pr))]
     if len(hits) == 1:
         return hits[0]
     if not hits and len(cands) == 1:
@@ -489,9 +547,7 @@ def chrome_profile_for(title):
 
 def carry_args(w):
     """Arguments worth passing when relaunching an app: profile flags and files/folders that still exist."""
-    cl = w.get("cmdline") or []
-    if not cl:
-        return []
+    cl = w.get("cmdline") or [""]
     out, i = [], 1
     skip_paths = os.path.basename(cl[0]) in INTERPRETERS
     while i < len(cl):
@@ -501,10 +557,10 @@ def carry_args(w):
         elif a == "-P" and i + 1 < len(cl):
             out += [a, cl[i + 1]]
             i += 1
-        elif not skip_paths and not a.startswith("-") and os.path.isabs(a) and os.path.exists(a):
+        elif not w.get("document") and not skip_paths and not a.startswith("-") and os.path.isabs(a) and os.path.exists(a):
             out.append(a)
         i += 1
-    return out
+    return out + ([w["document"]] if w.get("document") and os.path.isfile(w["document"]) else [])
 
 
 def collect(bus, conf, table, chrome_cache):
@@ -513,32 +569,30 @@ def collect(bus, conf, table, chrome_cache):
     conns = bus.connectors()
     xy_to_conn = {v: k for k, v in conns.items()}
     wins = []
-    for w in data["windows"]:
+    for w in sorted(data["windows"], key=lambda w: int(w["id"])):   # the Shell reports stacking order, which changes on focus
         m = mons.get(w["monitor"], data["monitors"][0])
         w = dict(w)
         w["connector"] = xy_to_conn.get((m["x"], m["y"]))
         w["rel_x"], w["rel_y"] = w["x"] - m["x"], w["y"] - m["y"]
         w["cmdline"] = proc_cmdline(w["pid"]) if w.get("pid") else []
-        if w.get("app_id") in CHROME_IDS:
+        app = w.get("app_id") or ""
+        if app in CHROMIUM:
             prof, tries = chrome_cache.get(w["id"], (None, 0))
             if prof is None and tries < 5:          # a window never changes profile, so look once it has a usable title
-                prof = chrome_profile_for(w.get("title"))
+                prof = chrome_profile_for(app, w.get("title"))
                 chrome_cache[w["id"]] = (prof, tries + 1 if prof is None else tries)
             w["chrome_profile"] = prof
-        w["cwd"], w["tab_cwds"], w["fg"] = None, [], None
-        if w.get("app_id") in TERMINALS:
-            ti = terminal_info(w, table, conf)
-            w["cwd"], w["tab_cwds"], w["fg"] = ti["cwd"], ti["tab_cwds"], ti["fg"]
-        try:
-            w["exe"] = os.readlink(f"/proc/{w['pid']}/exe")
-        except OSError:
-            w["exe"] = None
+        w["cwd"], w["fg"] = None, None
+        if not (app in CHROMIUM or app in TERMINALS or VSCODE_LIKE.match(app)):
+            w["document"] = document_for(w.get("title"))
         wins.append(w)
+    terminal_details(wins, table, conf)
     # Terminals inside VS Code: one process tree per app instance, so keep them as a flat list.
-    code_terms = []
-    for pid in {w["pid"] for w in wins if w.get("app_id") and "code" in w["app_id"] and w.get("pid")}:
-        for shpid, cwd in shell_candidates(pid, table):
-            code_terms.append({"cwd": cwd, "fg": foreground(shpid, conf)})
+    code_pids = {w["pid"] for w in wins if VSCODE_LIKE.match(w.get("app_id") or "") and w.get("pid")}
+    # A terminal app started from VS Code is below it in the process tree, but it has its own window.
+    own_window = descendants([w["pid"] for w in wins if w.get("app_id") in TERMINALS], table)
+    code_terms = [{"cwd": cwd, "fg": foreground(q, conf)} for q, cwd in shell_candidates(code_pids, table)
+                  if q not in own_window]
     claudes = [t["fg"] for t in code_terms if t["fg"] and t["fg"]["kind"] == "claude"]
     claudes += [w["fg"] for w in wins if w.get("fg") and w["fg"]["kind"] == "claude"]
     assign_claude_sessions(claudes)
@@ -546,14 +600,12 @@ def collect(bus, conf, table, chrome_cache):
         "version": 1,
         "saved_at": datetime.now().isoformat(timespec="seconds"),
         "boot_id": open("/proc/sys/kernel/random/boot_id").read().strip(),
-        "session_key": bus.session_key(),
+        "session_key": bus.session_key(table),
         "monitors": data["monitors"],
         "connectors": {k: list(v) for k, v in conns.items()},
         "n_workspaces": data["n_workspaces"],
         "windows": wins,
         "code_terminals": code_terms,
-        "terminal_shells": terminal_shells(table) if any(w.get("cwd") is not None or w.get("app_id") in TERMINALS for w in wins) else [],
-        "vscode": {a: vscode_folders(a) for a in {w["app_id"] for w in wins if w["app_id"] and "code" in w["app_id"]}},
     }
 
 
@@ -650,12 +702,20 @@ def key_of(w):
     return w.get("wm_class")
 
 
+def app_info(app_id):
+    """The installed .desktop entry, or None (PyGObject raises TypeError for an unknown id)."""
+    try:
+        return DesktopAppInfo.new(app_id)
+    except TypeError:
+        return None
+
+
 def desktop_id(key):
     """Resolve an app key (desktop id or wm_class) to an installed .desktop id, or None."""
     if not key:
         return None
     for cand in (key, key + ".desktop"):
-        if cand.endswith(".desktop") and DesktopAppInfo.new(cand):
+        if cand.endswith(".desktop") and app_info(cand):
             return cand
     for info in Gio.AppInfo.get_all():
         try:
@@ -701,7 +761,7 @@ _launch_seq = [0]
 
 
 def launch(app_id, extra=None, cwd=None):
-    info = DesktopAppInfo.new(app_id)
+    info = app_info(app_id)
     if not info:
         log("no desktop file for", app_id)
         return False
@@ -762,13 +822,17 @@ def place_pass(bus, saved, bound, placed_ids, clamp):
 
 
 def write_vscode_offers(snap, conf):
-    """Commands the zsh hook offers inside VS Code terminals. Written FIRST, before any app starts,
-    so terminals that VS Code opens a few seconds later already find them."""
+    """Terminals for the VS Code extension to reopen, and commands for the zsh hook to offer. One line each:
+    number, 1 if the command is safe to run without asking, folder, command (may be empty), separated by tabs.
+    Written FIRST, before any app starts, so VS Code already finds them. Returns the number of terminals."""
     lines = []
     for t in snap.get("code_terminals", []):
-        script = build_resume_script(t["fg"], conf, offer=True) if t.get("fg") else None
-        if script and not re.search(r"[\t\n]", script):    # the offer file is one tab-separated line each
-            lines.append(f"{t['cwd']}\t{script}")
+        safe = build_resume_script(t["fg"], conf) if t.get("fg") else None
+        script = safe or (build_resume_script(t["fg"], conf, offer=True) if t.get("fg") else None) or ""
+        if re.search(r"[\t\n]", script):
+            safe, script = None, ""
+        if not re.search(r"[\t\n]", t["cwd"]):
+            lines.append(f"{len(lines)}\t{int(bool(safe))}\t{t['cwd']}\t{script}")
     shutil.rmtree(os.path.join(STATE, "vscode-resume.claimed"), ignore_errors=True)
     if lines:
         atomic_write(RESUME_FILE, "\n".join(lines) + "\n")
@@ -778,10 +842,12 @@ def write_vscode_offers(snap, conf):
 
 
 def restore_chrome(bus, did, saved, idxs, report):
-    """One launch per Chrome profile that has pending windows, one after another (Chrome's singleton
+    """One launch per browser profile that has pending windows, one after another (Chrome's singleton
     handles one request at a time). Every launch names its profile so the profile picker never appears."""
-    live = [l for l in bus.windows()["windows"] if key_of(l) in CHROME_IDS]
-    live_profiles = {chrome_profile_for(l.get("title")) for l in live}
+    def mine():         # windows of this browser: one install can use several desktop ids
+        return [l for l in bus.windows()["windows"] if CHROMIUM.get(key_of(l)) == CHROMIUM[did]]
+    live = mine()
+    live_profiles = {chrome_profile_for(key_of(l), l.get("title")) for l in live}
     todo = []
     for i in idxs:
         pr = saved[i].get("chrome_profile")
@@ -789,14 +855,14 @@ def restore_chrome(bus, did, saved, idxs, report):
             todo.append(pr)
     for pr in todo:
         args = ([f"--profile-directory={pr}"] if pr else []) + ["--restore-last-session"]
-        before = sum(1 for l in bus.windows()["windows"] if key_of(l) in CHROME_IDS)
+        before = len(mine())
         launch(did, args)
         for _ in range(50):
             time.sleep(0.5)
-            if sum(1 for l in bus.windows()["windows"] if key_of(l) in CHROME_IDS) > before:
+            if len(mine()) > before:
                 break
         else:
-            report.append(f"chrome profile {pr or '(default)'}: no new window appeared within 25 s")
+            report.append(f"{CHROMIUM[did][1]} profile {pr or '(default)'}: no new window appeared within 25 s")
         time.sleep(1.5)
 
 
@@ -824,19 +890,20 @@ def do_restore(bus, snap, report, conf):
     by_app = {}
     for i in pending:
         by_app.setdefault(key_of(saved[i]), []).append(i)
-    shells = list(snap.get("terminal_shells", []))
     live_keys = {key_of(l) for l in live}
     gstate = {}                                     # generic apps: launched from the loop below
-    chrome_job = None
+    chrome_jobs = []
+    lost = 0                                        # windows known to be unrestorable: do not wait for them
     for app, idxs in by_app.items():
         did = desktop_id(app)
         if not did:
             report.append(f"{app}: no .desktop file found, cannot relaunch")
+            lost += len(idxs)
             continue
         if did in TERMINALS:
-            for k, i in enumerate(idxs):
+            for i in idxs:
                 known = {l["id"] for l in bus.windows()["windows"]}
-                cwd = saved[i].get("cwd") or (shells[k]["cwd"] if k < len(shells) else HOME)
+                cwd = saved[i].get("cwd") or HOME
                 if not os.path.isdir(cwd):
                     cwd = HOME
                 fg = saved[i].get("fg")
@@ -853,18 +920,20 @@ def do_restore(bus, snap, report, conf):
                         bound[i] = new[0]["id"]
                         break
                     time.sleep(0.25)
-        elif did in CHROME_IDS:
-            chrome_job = (did, idxs)
-        elif did in SELF_RESTORING:
+        elif did in CHROMIUM:
+            chrome_jobs.append((did, idxs))
+        elif VSCODE_LIKE.match(did) or SELF_RESTORING.match(did):
             if app not in live_keys:
-                launch(did, SELF_RESTORING[did])
+                launch(did)
         else:
             gstate[app] = {"did": did, "idxs": idxs, "base": sum(1 for l in live if key_of(l) == app),
-                           "launches": 0, "t": 0.0, "last_cur": 0, "fails": 0, "gave_up": False}
+                           "launches": 0, "t": 0.0, "last_cur": 0, "gave_up": False}
     chrome_thread = None
-    if chrome_job:
-        chrome_thread = threading.Thread(target=restore_chrome, args=(bus, chrome_job[0], saved, chrome_job[1], report),
-                                         daemon=True)
+    if chrome_jobs:
+        def browsers():
+            for did, idxs in chrome_jobs:
+                restore_chrome(bus, did, saved, idxs, report)
+        chrome_thread = threading.Thread(target=browsers, daemon=True)
         chrome_thread.start()
 
     # Place phase: place windows as they appear; open extra windows of apps that need several.
@@ -884,25 +953,23 @@ def do_restore(bus, snap, report, conf):
             if g["launches"] == 1 and cur == g["base"]:        # first launch has not produced a window yet
                 if now - g["t"] > 40:
                     g["gave_up"] = True
+                    lost += target - cur
                     report.append(f"{app}: no window appeared after launch")
                 continue
             if g["launches"] >= 1:
                 if now - g["t"] < 15:
                     continue
                 if cur <= g["last_cur"]:
-                    g["fails"] += 1
-                    if g["fails"] >= 1:
-                        g["gave_up"] = True
-                        report.append(f"{app}: {target - cur} window(s) not opened (app opens one window only)")
-                        continue
-                else:
-                    g["fails"] = 0
+                    g["gave_up"] = True
+                    lost += target - cur
+                    report.append(f"{app}: {target - cur} window(s) not opened (app opens one window only)")
+                    continue
             idx = g["idxs"][min(g["launches"], len(g["idxs"]) - 1)]
             launch(g["did"], carry_args(saved[idx]))
             g.update(launches=g["launches"] + 1, t=now, last_cur=cur)
         waiting = any(not g["gave_up"] and cnt[a] < g["base"] + len(g["idxs"]) for a, g in gstate.items())
         waiting = waiting or (chrome_thread is not None and chrome_thread.is_alive())
-        if len(placed_ids) >= len(saved) and not waiting:
+        if len(placed_ids) >= len(saved) - lost and not waiting:
             done_at = done_at or time.time()
             if time.time() - done_at > 4:   # apps sometimes re-position themselves right after mapping
                 break
@@ -920,7 +987,7 @@ def do_restore(bus, snap, report, conf):
         if i not in final:
             report.append(f"  missing: {key_of(w)} \"{(w.get('title') or '')[:50]}\" (ws {w['workspace']}, {w['connector']})")
     if n_offers:
-        report.append(f"{n_offers} VS Code terminal command(s) are offered at the prompt (or run: dresume)")
+        report.append(f"{n_offers} VS Code terminal(s) handed to the editor")
     return len(saved) - len(final)
 
 
@@ -933,6 +1000,7 @@ class Service:
         self.shutting_down = False
         self.client_path = None
         self.save_lock = threading.Lock()
+        self.tmp_lock = threading.Lock()
         self.last_fp = None
         self.chrome_cache = {}
         self.last_tmp = 0
@@ -952,59 +1020,71 @@ class Service:
                 cur = json.load(f)
             n_cur = len(cur.get("windows", []))
             new_session = cur.get("session_key", cur.get("boot_id")) != self.bus.session_key()
-            n_prev = -1
-            if os.path.exists(PREVIOUS):
-                with open(PREVIOUS) as f:
-                    n_prev = len(json.load(f).get("windows", []))
+            n_prev = (self._meta(PREVIOUS) or {}).get("windows", -1)     # missing or damaged: replace it
             if not n_cur or not new_session:    # same session: this snapshot is not a "previous" one
                 return
             if n_cur <= 2 and n_prev > n_cur:
                 log(f"keeping richer previous.json ({n_prev} windows) over sparse last session ({n_cur})")
                 return
-            shutil.copy2(CURRENT, PREVIOUS)
+            atomic_write(PREVIOUS, json.dumps(cur, indent=1))
             log(f"promoted last session ({n_cur} windows) to previous.json")
         except FileNotFoundError:
             pass
         except Exception as e:
             log("promote failed:", e)
 
-    def save(self, force_hist=False, wait=False):
-        if self.restoring or self.shutting_down:
-            return "skipped (busy)"
-        if not self.save_lock.acquire(timeout=3 if wait else 0):
-            return "save already running"
+    def save(self, force_hist=False, wait=0, backup=True):
+        """Take a snapshot. The message starts with "saved" only on success. wait: seconds to wait for a running save."""
+        if self.restoring:
+            return "a restore is running, try again when it finishes"
+        if self.shutting_down:
+            return "the session is ending"
+        if not self.save_lock.acquire(timeout=wait):
+            return "another save is still running, try again in a moment"
         try:
-            return self._save(force_hist)
+            msg, snap, table = self._save(force_hist)
         finally:
             self.save_lock.release()
+        if snap and backup:             # after the lock is free: copying files must never block a save
+            self._backup_tmp(snap, table)
+        return msg
+
+    def _backup_tmp(self, snap, table):
+        if time.time() - self.last_tmp < 300 or not self.tmp_lock.acquire(blocking=False):
+            return
+        try:
+            backup_tmp(snap, self.conf, table)
+        except Exception as e:
+            log("tmp backup failed:", e)
+        finally:
+            self.last_tmp = time.time()
+            self.tmp_lock.release()
 
     def _save(self, force_hist):
+        """(message, snapshot, process table); the snapshot is None when nothing was saved."""
         if not self.bus.shell_up():
-            return "extension not running; nothing saved"
+            return "extension not running; nothing saved", None, None
         try:
             table = proc_table()
             snap = collect(self.bus, self.conf, table, self.chrome_cache)
+            if not snap["windows"]:
+                self.last_error = None
+                return "no windows open; keeping the previous snapshot", None, None
+            fp = hashlib.sha1(json.dumps({k: v for k, v in snap.items() if k != "saved_at"},
+                                         sort_keys=True).encode()).hexdigest()
+            changed = fp != self.last_fp
+            if changed or force_hist:           # one rolling file: the new snapshot replaces the old one
+                atomic_write(CURRENT, json.dumps(snap, indent=1))
+                self.last_fp = fp
         except Exception as e:
+            log("save failed:", e)
             self.last_error = str(e)
-            return f"save failed: {e}"
-        if not snap["windows"]:
-            return "no windows; keeping previous snapshot"
-        now = time.time()
-        fp = hashlib.sha1(json.dumps({k: v for k, v in snap.items() if k != "saved_at"},
-                                     sort_keys=True).encode()).hexdigest()
-        changed = fp != self.last_fp
-        if changed or force_hist:               # one rolling file: the new snapshot replaces the old one
-            atomic_write(CURRENT, json.dumps(snap, indent=1))
-            self.last_fp = fp
-        if now - self.last_tmp >= 300:
-            try:
-                backup_tmp(snap, self.conf, table)
-            except Exception as e:
-                log("tmp backup failed:", e)
-            self.last_tmp = now
+            return f"save failed: {e}", None, None
+        self.last_error = None
         self.last_save = snap["saved_at"]
         self.last_count = len(snap["windows"])
-        return f"saved {len(snap['windows'])} windows at {snap['saved_at']}" + ("" if changed else " (no changes)")
+        return (f"saved {self.last_count} windows at {snap['saved_at']}" + ("" if changed else " (no changes)"),
+                snap, table)
 
     def tick(self):
         # never block the D-Bus main loop on /proc scans or a busy Shell
@@ -1088,13 +1168,14 @@ class Service:
     def set_option(self, key, value):
         if key not in self.OPTIONS:
             return f"unknown option: {key}"
-        self.conf[key] = bool(value)
-        saved = {}
         try:
             with open(CONF) as f:
                 saved = json.load(f)
-        except Exception:
-            pass
+        except FileNotFoundError:
+            saved = {}
+        except ValueError as e:         # never overwrite settings the user is editing by hand
+            raise ValueError(f"config.json has a typo, fix it first ({e})") from None
+        self.conf[key] = bool(value)
         saved[key] = bool(value)
         atomic_write(CONF, json.dumps(saved, indent=2))
         return f"{key} is now {'on' if value else 'off'}"
@@ -1104,7 +1185,7 @@ class Service:
         try:
             if method == "Save":
                 def work():
-                    m = self.save(force_hist=True, wait=True)
+                    m = self.save(force_hist=True, wait=10, backup=False)   # the next tick does the backup
                     GLib.idle_add(lambda: inv.return_value(GLib.Variant("(s)", (m,))) or False)
                 threading.Thread(target=work, daemon=True).start()
                 return
@@ -1129,7 +1210,7 @@ class Service:
         if params.unpack()[0]:
             if not self.shutting_down:  # e.g. `sudo reboot`: desktop still intact
                 log("PrepareForShutdown: final save")
-                self.save(force_hist=True, wait=True)
+                self.save(force_hist=True, wait=3)
             self.shutting_down = True   # whatever the desktop looks like while closing is not worth saving
         else:
             self.shutting_down = False  # shutdown was cancelled
@@ -1155,7 +1236,7 @@ class Service:
     def on_end_session(self, _c, _s, _p, _i, sig, _params):
         if not self.shutting_down:
             log(f"{sig}: saving before apps close")
-            self.save(force_hist=True, wait=True)
+            self.save(force_hist=True, wait=3)
             self.shutting_down = True
         try:   # always answer, or the shutdown is delayed
             self.bus.call("org.gnome.SessionManager", self.client_path,

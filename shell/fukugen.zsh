@@ -11,12 +11,11 @@ _fukugen_pick() {
   [[ -r $file ]] || return 1
   local -a st; zstat -A st +mtime -- $file 2>/dev/null || return 1
   (( EPOCHSECONDS - st[1] < 43200 )) || return 1
-  local cwd cmd key
-  while IFS=$'\t' read -r cwd cmd; do
+  local id run cwd cmd
+  while IFS=$'\t' read -r id run cwd cmd; do
     [[ $cwd == $PWD && -n $cmd ]] || continue
-    key="${(L)${$(print -rn -- "$cwd $cmd" | cksum)%% *}}"
     mkdir -p -- "$dir/vscode-resume.claimed" 2>/dev/null
-    if mkdir -- "$dir/vscode-resume.claimed/$key" 2>/dev/null; then   # atomic claim: first terminal wins
+    if mkdir -- "$dir/vscode-resume.claimed/$id" 2>/dev/null; then   # atomic claim: first terminal wins
       print -r -- "$cmd"
       return 0
     fi

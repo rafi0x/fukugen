@@ -2,6 +2,6 @@
   "uuid": "fukugen@fkg.local",
   "name": "Fukugen",
   "description": "Thin bridge between GNOME Shell and the fukugen service: reports windows, places windows, and offers Save/Restore from the panel.",
-  "shell-version": ["50"],
+  "shell-version": ["42", "43", "44", "45", "46", "47", "48", "49", "50"],
   "version": 1
 }

@@ -9,15 +9,15 @@ Fukugen (復元) is Japanese for "restoration".
 
 - Snapshots your windows, monitors and workspaces every 30 seconds, and once more on logout or shutdown.
 - Restores apps and places each window on its original monitor and workspace.
-- Reopens terminals in their folders and resumes Claude Code sessions with the right profile.
-- Reopens Chrome windows per profile, across desktops.
+- Reopens terminals in their folders, also inside VS Code, and resumes Claude Code sessions with the right profile.
+- Reopens Chrome, Brave, Edge and other Chromium browser windows per profile, across desktops.
 - Relaunches other frequently used apps from their `.desktop` files with their profile flags and open files.
 - Backs up `/tmp` files that would be wiped at boot.
 - Keeps only the latest snapshot. No history.
 
 ## Requirements
 
-- Ubuntu with GNOME Shell 50 on Wayland
+- Ubuntu 22.04 or newer (GNOME Shell 42 to 50)
 - Python 3 with PyGObject (`python3-gi`)
 - A systemd user session
 
@@ -28,7 +28,14 @@ Fukugen (復元) is Japanese for "restoration".
 This symlinks the extension and CLI, installs and starts the `fukugen.service` user unit, and adds the extension to
 the enabled list. Log out and back in once, because Wayland cannot hot-load extensions.
 
-Optional zsh hook (VS Code terminal resume): add this to `~/.zshrc`:
+GNOME 42 to 44 (Ubuntu 22.04) use an older extension format. The installer converts the extension into `build/` for them.
+Run `./install.sh` again after updating fukugen on those versions, and after upgrading Ubuntu to a new release.
+
+The installer also adds a small extension to VS Code (and Cursor, VSCodium, Windsurf) that reopens their terminals.
+When several windows share one terminal process (GNOME Terminal, Ptyxis), the running program is only known if the
+window title shows the folder.
+
+Optional zsh hook, offers saved commands in VS Code terminals you open yourself: add this to `~/.zshrc`:
 
     [[ -r "$HOME/Desktop/fukugen/shell/fukugen.zsh" ]] && source "$HOME/Desktop/fukugen/shell/fukugen.zsh"
 
@@ -36,8 +43,9 @@ Adjust the path to where you keep the project.
 
 ## Usage
 
-Panel menu: status header, Save now, Restore saved session, Restore latest snapshot, Discard saved session,
-toggles for auto-restore and /tmp backup, and Start service when the daemon is down.
+Panel menu: status header, Save now, Restore latest, a card to restore or discard the previous session when one is
+waiting, toggles for auto-restore and /tmp backup, and Stop service (Start service when it is down).
+A stopped service saves nothing; it starts again at the next login.
 
 CLI:
 
@@ -58,12 +66,14 @@ Shutdown: the daemon registers as a gnome-session client and saves before apps c
 | Thing | How |
 |---|---|
 | Windows | Matched by app and title, placed by monitor connector, workspace and geometry |
-| Konsole / Ptyxis | Reopened in the saved folder |
+| Terminals | Konsole, GNOME Terminal, Ptyxis, GNOME Console, kitty, Alacritty, Ghostty, Tilix, Terminator, Xfce Terminal: reopened in the saved folder |
 | Claude Code | `claude --resume <id>` with the saved `CLAUDE_CONFIG_DIR` profile; falls back to the folder's last session |
-| Dev servers | Started again only if the command matches `auto_run_patterns`; in Konsole and Ptyxis other commands are only reported |
-| VS Code terminals | The running command, safe-listed or not, is offered on the prompt via the zsh hook; press Enter to run. Nothing runs automatically |
-| Chrome | One launch per profile with `--profile-directory` and `--restore-last-session` |
-| Other apps | Relaunched from `.desktop` with profile flags and existing file arguments |
+| Dev servers | Started again only if the command matches `auto_run_patterns`; other commands are just reported |
+| VS Code terminals | Also Cursor, VSCodium, Windsurf. Every terminal is reopened in its folder. Claude Code and dev servers run again; any other command is typed on the prompt and waits for Enter |
+| Browsers | Chrome, Chromium, Brave, Edge, Vivaldi: one launch per profile with `--restore-last-session`. Firefox is started; turn on "Open previous windows and tabs" in its settings |
+| Code editors | VS Code and its forks, JetBrains IDEs, Sublime Text and Zed start once and reopen their own projects |
+| Documents | Apps such as LibreOffice or a PDF viewer reopen the file named in the window title, if it is in the recent files list |
+| Other apps | Slack, Discord, Spotify and anything else with a `.desktop` file: started again with its profile flags and file arguments |
 | `/tmp` files | Copied to the state directory and put back after the reboot |
 
 Not restorable: running process memory, sockets, lock files, unsaved buffers of apps without autosave.
@@ -90,7 +100,7 @@ State lives in `~/.local/state/fukugen/` (private, mode 0700):
 - `current.json`: the rolling snapshot, replaced on every change
 - `previous.json`: exists only while a pre-reboot session waits to be restored or discarded
 - `tmp-manifest.json`, `tmpfiles/`: `/tmp` backup
-- `vscode-resume.txt`: terminal commands offered by the zsh hook
+- `vscode-resume.txt`: VS Code terminals to reopen, read by the VS Code extension and the zsh hook
 - `last-restore-report.txt`: what the last restore did
 
 ## Troubleshooting
@@ -105,6 +115,7 @@ State lives in `~/.local/state/fukugen/` (private, mode 0700):
     systemctl --user disable --now fukugen.service
     rm ~/.config/systemd/user/fukugen.service ~/.local/bin/fukugen \
        ~/.local/share/gnome-shell/extensions/fukugen@fkg.local
+    code --uninstall-extension fukugen.fukugen-terminals
     # then remove 'fukugen@fkg.local' from: gsettings get org.gnome.shell enabled-extensions
 
 ## Contributing
