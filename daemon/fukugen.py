@@ -565,6 +565,94 @@ def carry_args(w):
     return out + ([w["document"]] if w.get("document") and os.path.isfile(w["document"]) else [])
 
 
+# Terminal process names (the kernel cuts them at 15 characters) -> desktop id.
+TERMINAL_PROCS = {
+    "gnome-terminal-": "org.gnome.Terminal.desktop", "ptyxis-agent": "org.gnome.Ptyxis.desktop",
+    "kgx": "org.gnome.Console.desktop", "konsole": "org.kde.konsole.desktop", "kitty": "kitty.desktop",
+    "alacritty": "Alacritty.desktop", "ghostty": "com.mitchellh.ghostty.desktop",
+    "tilix": "com.gexperts.Tilix.desktop", "terminator": "terminator.desktop", "xfce4-terminal": "xfce4-terminal.desktop",
+}
+# Apps that move themselves into a unit named differently from the desktop entry their windows use.
+UNIT_ALIASES = {"com.google.Chrome": "google-chrome", "com.microsoft.VSCode": "code"}
+
+
+def unit_app(unit):
+    """The app name in a systemd unit that a desktop started an app in, or None."""
+    m = (re.match(r"^app-(?:gnome-|cinnamon-|flatpak-)?(.+)-\d+\.scope$", unit)
+         or re.match(r"^snap\.([^.]+\.[^.]+?)[-.][0-9a-f]{8}-[0-9a-f-]+\.scope$", unit)
+         or re.match(r"^dbus-:[\d.]+-(.+)@\d+\.service$", unit))
+    if not m:
+        return None
+    name = re.sub(r"\\x([0-9a-f]{2})", lambda x: chr(int(x.group(1), 16)), m.group(1))
+    return name.replace(".", "_", 1) if unit.startswith("snap.") else name
+
+
+def running_apps(table):
+    """{desktop id: [pids]} of the apps a person started, read from the systemd units of our processes."""
+    units = {}
+    for pid in table:
+        if not own_process(pid):
+            continue
+        name = unit_app((proc_read(pid, "cgroup") or b"").decode(errors="replace").strip().rsplit("/", 1)[-1])
+        if name:
+            units.setdefault(name, []).append(pid)
+    apps = {}
+    for name, pids in units.items():
+        did = desktop_id(UNIT_ALIASES.get(name, name)) or desktop_id(name)
+        info = app_info(did) if did else None
+        if info and info.should_show():     # hidden entries are background helpers
+            apps.setdefault(did, []).extend(pids)
+    return apps
+
+
+def collect_processes(bus, conf, table):
+    """A snapshot without the extension: running apps and terminals, with no monitor, workspace or position."""
+    wins, code_pids = [], set()
+
+    def add(app, pid, **more):
+        wins.append({"id": str(len(wins) + 1), "app_id": app, "title": "", "pid": pid, "cmdline": proc_cmdline(pid),
+                     "workspace": 0, "connector": None, "unplaced": True, "cwd": None, "fg": None, **more})
+
+    for did, pids in sorted(running_apps(table).items()):
+        if did in TERMINALS:
+            continue
+        if VSCODE_LIKE.match(did):
+            code_pids.update(pids)
+        add(did, min(pids))
+    seen = set()
+    for pid, (_pp, comm) in sorted(table.items()):
+        did = TERMINAL_PROCS.get(comm)
+        if not did or not own_process(pid):
+            continue
+        for shell, cwd in shell_candidates([pid], table):     # each tab comes back as its own window
+            if shell not in seen:
+                seen.add(shell)
+                add(did, pid, cwd=cwd, fg=foreground(shell, conf))
+    code_terms = [{"cwd": cwd, "fg": foreground(q, conf)} for q, cwd in shell_candidates(code_pids, table)
+                  if q not in seen]
+    claudes = [t["fg"] for t in code_terms + wins if t.get("fg") and t["fg"]["kind"] == "claude"]
+    assign_claude_sessions(claudes)
+    return {
+        "version": 1,
+        "source": "processes",
+        "saved_at": datetime.now().isoformat(timespec="seconds"),
+        "boot_id": open("/proc/sys/kernel/random/boot_id").read().strip(),
+        "session_key": bus.session_key(table),
+        "windows": wins,
+        "code_terminals": code_terms,
+    }
+
+
+def has_full_snapshot(session_key):
+    """Did the extension already save this session? GNOME unloads it on the lock screen: keep what it saw."""
+    try:
+        with open(CURRENT) as f:
+            cur = json.load(f)
+        return cur.get("source") != "processes" and cur.get("session_key") == session_key
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
 def collect(bus, conf, table, chrome_cache):
     data = bus.windows()
     mons = {m["index"]: m for m in data["monitors"]}
@@ -806,7 +894,7 @@ def place_pass(bus, saved, bound, placed_ids, clamp):
     count = 0
     for i in sorted(res, key=lambda k: saved[k]["workspace"]):
         l = res[i]
-        if l["id"] in placed_ids:
+        if saved[i].get("unplaced") or l["id"] in placed_ids:
             continue
         t = target_for(saved[i], data["monitors"], conn_now)
         if t["workspace"] >= n_ws:
@@ -972,7 +1060,8 @@ def do_restore(bus, snap, report, conf):
             g.update(launches=g["launches"] + 1, t=now, last_cur=cur)
         waiting = any(not g["gave_up"] and cnt[a] < g["base"] + len(g["idxs"]) for a, g in gstate.items())
         waiting = waiting or (chrome_thread is not None and chrome_thread.is_alive())
-        if len(placed_ids) >= len(saved) - lost and not waiting:
+        unplaced = sum(1 for w in saved if w.get("unplaced"))
+        if len(placed_ids) >= len(saved) - lost - unplaced and not waiting:
             done_at = done_at or time.time()
             if time.time() - done_at > 4:   # apps sometimes re-position themselves right after mapping
                 break
@@ -1065,11 +1154,14 @@ class Service:
 
     def _save(self, force_hist):
         """(message, snapshot, process table); the snapshot is None when nothing was saved."""
-        if not self.bus.shell_up():
-            return "extension not running; nothing saved", None, None
         try:
             table = proc_table()
-            snap = collect(self.bus, self.conf, table, self.chrome_cache)
+            if self.bus.shell_up():
+                snap = collect(self.bus, self.conf, table, self.chrome_cache)
+            elif has_full_snapshot(self.bus.session_key(table)):
+                return "extension not running; keeping the previous snapshot", None, None
+            else:
+                snap = collect_processes(self.bus, self.conf, table)
             if not snap["windows"]:
                 self.last_error = None
                 return "no windows open; keeping the previous snapshot", None, None
@@ -1268,6 +1360,7 @@ class Service:
         for s in (signal.SIGTERM, signal.SIGINT):
             GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, s, lambda: loop.quit() or False)
         GLib.timeout_add_seconds(self.conf["interval"], self.tick)
+        GLib.timeout_add_seconds(2, lambda: (self.tick(), False)[1])      # do not wait a whole interval
         if self.conf["auto_restore"]:
             log("auto_restore enabled")
             GLib.timeout_add_seconds(5, lambda: (self.restore("previous"), False)[1])

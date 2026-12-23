@@ -15,8 +15,9 @@ enable() {
   esac
 }
 mkdir -p ~/.local/bin ~/.config/systemd/user
-ln -sf "$P/bin/fukugen" ~/.local/bin/fukugen
-chmod +x "$P/bin/fukugen" "$P/daemon/fukugen.py"
+ln -sf "$P/bin/fkg" ~/.local/bin/fkg
+[ -L ~/.local/bin/fukugen ] && rm ~/.local/bin/fukugen   # the CLI's old name
+chmod +x "$P/bin/fkg" "$P/daemon/fukugen.py"
 sed "s|%h/.local/lib/fukugen/fukugen.py|$P/daemon/fukugen.py|" "$P/systemd/fukugen.service" > ~/.config/systemd/user/fukugen.service
 systemctl --user daemon-reload
 systemctl --user enable fukugen.service
@@ -54,4 +55,5 @@ for editor in code code-insiders codium cursor windsurf; do
   "$editor" --install-extension "$P/build/fukugen-terminals.vsix" --force >/dev/null 2>&1 \
     && echo "Terminal restore added to $editor" || echo "Could not add terminal restore to $editor"
 done
-echo "Installed. Log out and back in once to load the new panel menu."
+echo "Installed and running: open apps and terminals are being recorded now."
+echo "Log out and back in once to get the panel menu and window positions."

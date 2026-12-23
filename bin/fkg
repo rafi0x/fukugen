@@ -1,5 +1,5 @@
 #!/bin/sh
-# fukugen save | restore [previous|current] | list | status | resume | discard
+# fkg, the fukugen CLI: save | restore [previous|current] | list | status | resume | discard | uninstall [--keep-data]
 call() {
   out=$(gdbus call --session --dest local.fkg.Fukugen --object-path /local/fkg/Fukugen \
     --method local.fkg.Fukugen."$1" $2 2>&1) || {
@@ -17,6 +17,7 @@ case "$1" in
   list) call List ;;
   status) call Status ;;
   discard) call Discard ;;
+  uninstall) exec sh "$(dirname "$(readlink -f "$0")")/../uninstall.sh" $2 ;;
   resume) awk -F'\t' '$4 != "" {gsub(/\047/, "\047\\\047\047", $3); printf "cd \047%s\047 && %s\n", $3, $4}' ~/.local/state/fukugen/vscode-resume.txt 2>/dev/null || echo 'nothing to resume' ;;
-  *) echo "usage: fukugen save|restore [previous|current]|list|status|resume|discard"; exit 1 ;;
+  *) echo "usage: ${0##*/} save|restore [previous|current]|list|status|resume|discard|uninstall [--keep-data]"; exit 1 ;;
 esac

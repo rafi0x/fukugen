@@ -7,6 +7,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 - One line remote install and update: `remote-install.sh`.
+- `fkg uninstall`.
+- Apps and terminals are recorded right after install, before the first log out.
 - Cinnamon 6 support (Linux Mint, Ubuntu Cinnamon): panel applet, service start at login, installer.
 - Support for GNOME 42 to 49, including Ubuntu 22.04.
 - VS Code extension that reopens the terminals of VS Code, Cursor, VSCodium and Windsurf and resumes what they ran.
@@ -17,6 +19,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - "Stop service" in the panel menu.
 
 ### Changed
+- The CLI is now `fkg`, replacing `fukugen`. Update hotkeys that run the old name.
 - New panel menu with buttons, live save feedback and a card for the previous session, and a new icon.
 - VS Code terminals are offered whatever command they were running, not only safe-listed dev servers.
 - Restored terminals use your login shell instead of always zsh.
@@ -30,7 +33,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Restarting the service while the login screen or another user's session is open is no longer taken for a new login.
 - A wrong value in `config.json` falls back to its default instead of stopping the service, and the menu switches no
   longer overwrite a `config.json` that has a typo.
-- `fukugen` commands say when the service is not running and exit with an error; `fukugen resume` quotes folders.
+- `fukugen` commands say when the service is not running and exit with an error; `fkg resume` quotes folders.
 - One window of an app without a `.desktop` file no longer aborts the whole restore.
 - "Save now" failures are shown with the reason. Before, they were silent, and one failed save kept showing as an
   error after later saves worked.

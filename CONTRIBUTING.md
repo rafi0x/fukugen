@@ -7,11 +7,12 @@ Thanks for helping with fukugen. This is a small project, so the rules are short
 | Path | What it is |
 |---|---|
 | `remote-install.sh` | Downloads a copy to `~/.local/share/fukugen` and runs `install.sh` |
+| `uninstall.sh` | Removes what `install.sh` added |
 | `daemon/fukugen.py` | The brain: snapshots, restore, D-Bus service `local.fkg.Fukugen` |
 | `extension/fukugen@fkg.local/` | Thin GNOME Shell bridge and panel menu |
 | `extension/build-legacy.sh` | Converts the extension for GNOME 42 to 44 |
 | `extension/cinnamon/`, `extension/build-cinnamon.sh` | Adapter and build script that turn the extension into a Cinnamon applet |
-| `bin/fukugen` | CLI wrapper around the D-Bus API |
+| `bin/fkg` | CLI wrapper around the D-Bus API |
 | `shell/fukugen.zsh` | zsh hook for VS Code terminal resume |
 | `vscode/` | VS Code extension that reopens terminals, packed by `build-vsix.py` |
 | `systemd/fukugen.service` | User unit template |
@@ -24,7 +25,7 @@ Thanks for helping with fukugen. This is a small project, so the rules are short
 2. Daemon changes: `systemctl --user restart fukugen`, then `journalctl --user -u fukugen -f`.
 3. Extension changes: Wayland cannot hot-reload extensions, so log out and back in.
    On GNOME 42 to 44 run `./install.sh` again first: the Shell loads the converted copy in `build/`.
-4. Check state with `fukugen status`. After a restore, read `~/.local/state/fukugen/last-restore-report.txt`.
+4. Check state with `fkg status`. After a restore, read `~/.local/state/fukugen/last-restore-report.txt`.
 
 ## Testing
 
@@ -52,7 +53,7 @@ It tests this checkout, not the installed copy, and exits non-zero on failure. I
 
 ## Reporting bugs
 
-Include `fukugen status`, the last 60 lines of `journalctl --user -u fukugen`, and
+Include `fkg status`, the last 60 lines of `journalctl --user -u fukugen`, and
 `last-restore-report.txt` if the bug is about restore. Remove anything private (paths, window titles) first.
 
 ## License

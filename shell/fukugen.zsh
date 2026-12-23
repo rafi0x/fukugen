@@ -46,11 +46,3 @@ if [[ -o interactive && $TERM_PROGRAM == vscode && -z $_FUKUGEN_OFFERED ]]; then
   fi
   unset _fukugen_cmd
 fi
-
-# Short name for the CLI. `fg` is also the shell's job-control builtin, so only fukugen's subcommands go to fukugen.
-fg() {
-  case $1 in
-    save|restore|list|status|resume|discard) fukugen "$@" ;;
-    *) builtin fg "$@" ;;
-  esac
-}
