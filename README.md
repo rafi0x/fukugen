@@ -99,7 +99,7 @@ Not restorable: running process memory, sockets, lock files, unsaved buffers of 
 | Key | Default | Meaning |
 |---|---|---|
 | `interval` | 30 | Seconds between snapshots |
-| `auto_restore` | false | Restore the saved session automatically at login |
+| `auto_restore` | true | Restore the saved session automatically at login |
 | `backup_tmp` | true | Back up `/tmp` files |
 | `tmp_max_file_mb` | 5 | Largest single file to back up |
 | `tmp_max_total_mb` | 100 | Total backup cap |
