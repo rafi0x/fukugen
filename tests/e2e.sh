@@ -91,7 +91,7 @@ a.connect("activate", lambda a: Gtk.ApplicationWindow(application=a, title="unkn
 a.run()' >"$S/app.log" 2>&1 & AP=$!
 w wait 3 || { cat "$S/app.log"; exit 1; }
 sleep 1; w arrange | tee "$S/arrange.txt"; sleep 1; w show arranged
-"$P/bin/fukugen" save
+"$P/bin/fkg" save
 cp "$STATE/current.json" "$S/before.json"
 kill $AP
 # close only the terminals of this session bus
@@ -107,7 +107,7 @@ for n in ("org.gnome.Terminal", "org.gnome.Ptyxis"):
     except GLib.Error: pass
 PY
 w wait 0 || exit 1
-echo "== restore"; T=$SECONDS; "$P/bin/fukugen" restore current
+echo "== restore"; T=$SECONDS; "$P/bin/fkg" restore current
 for _ in $(seq 1 160); do [ -e "$STATE/last-restore-report.txt" ] && break; sleep 1; done
 T=$((SECONDS - T)); w show "restored after ${T}s"
 cat "$STATE/last-restore-report.txt"; grep -E "launch|placed" "$S/daemon.log"

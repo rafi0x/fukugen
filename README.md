@@ -62,14 +62,15 @@ A stopped service saves nothing; it starts again at the next login.
 
 CLI:
 
-    fukugen save                 # snapshot now
-    fukugen restore [previous|current]
-    fukugen list                 # list snapshots
-    fukugen status
-    fukugen resume               # commands for VS Code terminals
-    fukugen discard              # drop the saved session
+    fkg save                 # snapshot now
+    fkg restore [previous|current]
+    fkg list                 # list snapshots
+    fkg status
+    fkg resume               # commands for VS Code terminals
+    fkg discard              # drop the saved session
+    fkg uninstall            # remove fukugen, see Uninstall
 
-Hotkey: bind Super+Shift+R to `fukugen restore previous` (custom shortcut in the keyboard settings).
+Hotkey: bind Super+Shift+R to `fkg restore previous` (custom shortcut in the keyboard settings).
 
 Shutdown: the daemon registers as a gnome-session (or cinnamon-session) client and saves before apps close. `PrepareForShutdown` covers
 `sudo reboot`. A power cut relies on the 30 second snapshots.
@@ -118,7 +119,7 @@ State lives in `~/.local/state/fukugen/` (private, mode 0700):
 
 ## Troubleshooting
 
-- `fukugen status` shows `extension_up: false`: log out and in, then check `gnome-extensions info fukugen@fkg.local`,
+- `fkg status` shows `extension_up: false`: log out and in, then check `gnome-extensions info fukugen@fkg.local`,
   or on Cinnamon the Applets settings and `~/.xsession-errors`.
 - Service problems: `journalctl --user -u fukugen -n 60`.
 - Restore missed a window: read `last-restore-report.txt`.
@@ -126,14 +127,12 @@ State lives in `~/.local/state/fukugen/` (private, mode 0700):
 
 ## Uninstall
 
-    systemctl --user disable --now fukugen.service
-    rm ~/.config/systemd/user/fukugen.service ~/.local/bin/fukugen \
-       ~/.local/share/gnome-shell/extensions/fukugen@fkg.local
-    rm -f ~/.config/autostart/fukugen-cinnamon.desktop ~/.local/share/cinnamon/applets/fukugen@fkg.local   # Cinnamon
-    code --uninstall-extension fukugen.fukugen-terminals
-    rm -rf ~/.local/share/fukugen   # one line install
-    # then remove 'fukugen@fkg.local' from: gsettings get org.gnome.shell enabled-extensions
-    # on Cinnamon, remove the applet in the Applets settings first
+    fkg uninstall               # everything, saved sessions and settings included
+    fkg uninstall --keep-data   # keep saved sessions and settings
+
+This stops the service and removes the panel extension or applet, the VS Code extension, the `fkg`
+command and the one line install's copy. A clone stays where you put it. If you added the zsh hook, remove its line
+from `~/.zshrc`. From a clone, `./uninstall.sh` does the same.
 
 ## Contributing
 

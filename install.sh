@@ -15,8 +15,9 @@ enable() {
   esac
 }
 mkdir -p ~/.local/bin ~/.config/systemd/user
-ln -sf "$P/bin/fukugen" ~/.local/bin/fukugen
-chmod +x "$P/bin/fukugen" "$P/daemon/fukugen.py"
+ln -sf "$P/bin/fkg" ~/.local/bin/fkg
+[ -L ~/.local/bin/fukugen ] && rm ~/.local/bin/fukugen   # the CLI's old name
+chmod +x "$P/bin/fkg" "$P/daemon/fukugen.py"
 sed "s|%h/.local/lib/fukugen/fukugen.py|$P/daemon/fukugen.py|" "$P/systemd/fukugen.service" > ~/.config/systemd/user/fukugen.service
 systemctl --user daemon-reload
 systemctl --user enable fukugen.service
