@@ -16,7 +16,7 @@ for app, args in f.TERMINALS.items():
     with_cmd = args("/x", "echo hi")
     assert len(with_cmd) > len(args("/x")) and "echo hi" in " ".join(with_cmd) and f.LOGIN_SHELL in " ".join(with_cmd), app
 
-assert all(f.VSCODE_LIKE.match(a + ".desktop") for a in ("code", "code-insiders", "code_code", "cursor", "codium", "windsurf"))
+assert all(f.VSCODE_LIKE.match(a + ".desktop") for a in ("code", "code-insiders", "code_code", "com.microsoft.VSCode", "com.microsoft.VSCodeInsiders", "cursor", "codium", "windsurf"))
 assert not f.VSCODE_LIKE.match("com.example.unicode.desktop")
 assert f.SELF_RESTORING.match("jetbrains-idea-ce.desktop") and not f.SELF_RESTORING.match("org.gnome.Evince.desktop")
 
@@ -108,6 +108,15 @@ with tempfile.TemporaryDirectory() as tmp:
     for text, interval in (('{"interval": "30"}', 30), ('{"interval": null}', 30), ('{"interval": 0}', 5), ("[]", 30),
                            ('{"interval": 60}', 60)):
         assert service(tmp, conf=text).conf["interval"] == interval, text
+
+    # auto-restore is on unless turned off, and runs once per login
+    s = service(tmp)
+    assert s.conf["auto_restore"] is True
+    calls = []
+    s.restore = calls.append
+    s.auto_restore()
+    s.auto_restore()
+    assert calls == ["previous"]
 
     # the menu switches must not wipe a config.json that has a typo
     s = service(tmp, conf='{"interval": 60,}')

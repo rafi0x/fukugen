@@ -5,6 +5,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+- VS Code installed as `com.microsoft.VSCode` is recognised: its terminals are saved and it starts once.
+
 ### Added
 - One line remote install and update: `remote-install.sh`.
 - `fkg uninstall`.
@@ -19,6 +22,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - "Stop service" in the panel menu.
 
 ### Changed
+- Auto-restore is on by default and runs once per login.
 - The CLI is now `fkg`, replacing `fukugen`. Update hotkeys that run the old name.
 - New panel menu with buttons, live save feedback and a card for the previous session, and a new icon.
 - VS Code terminals are offered whatever command they were running, not only safe-listed dev servers.

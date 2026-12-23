@@ -41,7 +41,7 @@ RESUME_FILE = os.path.join(STATE, "vscode-resume.txt")
 
 DEFAULTS = {
     "interval": 30,              # seconds between snapshots
-    "auto_restore": False,       # restore previous session automatically at login
+    "auto_restore": True,        # restore previous session automatically at login
     "backup_tmp": True,          # copy /tmp files so they survive the boot wipe
     "tmp_max_file_mb": 5,
     "tmp_max_total_mb": 100,
@@ -61,7 +61,7 @@ OWN_NAME, OWN_PATH = "local.fkg.Fukugen", "/local/fkg/Fukugen"
 
 # VS Code and its forks: their built-in terminals are saved too, and reopened by the companion extension in vscode/.
 VSCODE_LIKE = re.compile(r"^(code|code-insiders|code_code|code-insiders_code-insiders|codium|vscodium|cursor|windsurf"
-                         r"|com\.visualstudio\.code|com\.vscodium\.codium)\.desktop$", re.I)
+                         r"|com\.visualstudio\.code|com\.microsoft\.vscode(insiders)?|com\.vscodium\.codium)\.desktop$", re.I)
 # Apps that are single-instance and restore their own windows: launch ONCE.
 SELF_RESTORING = re.compile(r"^(jetbrains-.*|com\.jetbrains\..*|.*_(intellij-idea|pycharm|webstorm|phpstorm|goland|clion|rider).*"
                             r"|sublime_text|dev\.zed\.Zed)\.desktop$", re.I)
@@ -573,7 +573,7 @@ TERMINAL_PROCS = {
     "tilix": "com.gexperts.Tilix.desktop", "terminator": "terminator.desktop", "xfce4-terminal": "xfce4-terminal.desktop",
 }
 # Apps that move themselves into a unit named differently from the desktop entry their windows use.
-UNIT_ALIASES = {"com.google.Chrome": "google-chrome", "com.microsoft.VSCode": "code"}
+UNIT_ALIASES = {"com.google.Chrome": "google-chrome"}
 
 
 def unit_app(unit):
@@ -1192,6 +1192,19 @@ class Service:
         except Exception as e:
             log("tick error:", e)
 
+    def auto_restore(self):
+        """Restore at login, once: the service also restarts on updates, in a session that is already restored."""
+        marker, key = os.path.join(STATE, "auto-restored"), self.bus.session_key()
+        try:
+            with open(marker) as f:
+                if f.read() == key:
+                    return False
+        except OSError:
+            pass
+        atomic_write(marker, key)
+        self.restore("previous")
+        return False
+
     def restore(self, which):
         if self.restoring:
             return "restore already running"
@@ -1363,7 +1376,7 @@ class Service:
         GLib.timeout_add_seconds(2, lambda: (self.tick(), False)[1])      # do not wait a whole interval
         if self.conf["auto_restore"]:
             log("auto_restore enabled")
-            GLib.timeout_add_seconds(5, lambda: (self.restore("previous"), False)[1])
+            GLib.timeout_add_seconds(5, self.auto_restore)
         log("fukugen running")
         loop.run()
 
