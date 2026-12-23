@@ -6,6 +6,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- One line remote install and update: `remote-install.sh`.
 - Cinnamon 6 support (Linux Mint, Ubuntu Cinnamon): panel applet, service start at login, installer.
 - Support for GNOME 42 to 49, including Ubuntu 22.04.
 - VS Code extension that reopens the terminals of VS Code, Cursor, VSCodium and Windsurf and resumes what they ran.

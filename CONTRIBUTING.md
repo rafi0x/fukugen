@@ -6,6 +6,7 @@ Thanks for helping with fukugen. This is a small project, so the rules are short
 
 | Path | What it is |
 |---|---|
+| `remote-install.sh` | Downloads a copy to `~/.local/share/fukugen` and runs `install.sh` |
 | `daemon/fukugen.py` | The brain: snapshots, restore, D-Bus service `local.fkg.Fukugen` |
 | `extension/fukugen@fkg.local/` | Thin GNOME Shell bridge and panel menu |
 | `extension/build-legacy.sh` | Converts the extension for GNOME 42 to 44 |
