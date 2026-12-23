@@ -125,6 +125,27 @@ t = f.target_for({"workspace": 0, "maximized": False, "fullscreen": False, "conn
                   "rel_x": 3000, "rel_y": -50}, [{"index": 0, "x": 0, "y": 0, "w": 1280, "h": 720}], {})
 assert (t["x"], t["y"], t["w"], t["h"]) == (0, 0, 1280, 720)
 
+# app names in systemd units
+for unit, name in (("app-gnome-google\\x2dchrome-4790.scope", "google-chrome"), ("app-com.google.Chrome-4790.scope", "com.google.Chrome"),
+                   ("app-flatpak-org.gimp.GIMP-12.scope", "org.gimp.GIMP"), ("dbus-:1.2-org.gnome.Nautilus@0.service", "org.gnome.Nautilus"),
+                   ("snap.firefox.firefox-0a1b2c3d-1111-2222-3333-444455556666.scope", "firefox_firefox"),
+                   ("vte-spawn-91ba342b.scope", None), ("gnome-terminal-server.service", None)):
+    assert f.unit_app(unit) == name, (unit, f.unit_app(unit))
+
+with tempfile.TemporaryDirectory() as tmp:
+    # without the extension: a full snapshot of this session is kept, any other one may be replaced
+    f.CURRENT = os.path.join(tmp, "current")
+    assert not f.has_full_snapshot("now")
+    for snap, kept in (({"session_key": "now"}, True), ({"session_key": "old"}, False),
+                       ({"session_key": "now", "source": "processes"}, False)):
+        with open(f.CURRENT, "w") as out:
+            json.dump(snap, out)
+        assert f.has_full_snapshot("now") is kept, snap
+
+# a window saved without the extension is never moved
+bus = FixedWorkspaces()
+assert f.place_pass(bus, [{**saved[0], "unplaced": True}], {}, set(), clamp=True)[0] == 0 and bus.placed is None
+
 # an app without a .desktop file must not raise: that used to abort the whole restore
 assert f.desktop_id("no.such.App.desktop") is None and f.launch("no.such.App.desktop") is False
 print("ok")

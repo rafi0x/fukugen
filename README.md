@@ -33,7 +33,9 @@ From a clone, to keep the project where you want it:
     ./install.sh
 
 The installer symlinks the extension and CLI, installs and starts the `fukugen.service` user unit, and adds the extension to
-the enabled list. Log out and back in once, because Wayland cannot hot-load extensions.
+the enabled list. The service records from the start: open apps, terminal folders and Claude Code sessions. Log out and
+back in once to get the panel menu and window positions, because Wayland cannot hot-load extensions. A session recorded
+before that brings apps and terminals back without placing them, and each terminal tab as its own window.
 
 GNOME 42 to 44 (Ubuntu 22.04) use an older extension format. The installer converts the extension into `build/` for them.
 Install again after updating fukugen on those versions, and after upgrading Ubuntu to a new release.
