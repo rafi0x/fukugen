@@ -23,16 +23,23 @@ Fukugen (復元) is Japanese for "restoration".
 
 ## Install
 
+    curl -fsSL https://raw.githubusercontent.com/rafi0x/fukugen/main/remote-install.sh | sh
+
+This downloads fukugen to `~/.local/share/fukugen` and runs its installer. Run it again to update.
+Without curl, use `wget -qO-` in place of `curl -fsSL`.
+
+From a clone, to keep the project where you want it:
+
     ./install.sh
 
-This symlinks the extension and CLI, installs and starts the `fukugen.service` user unit, and adds the extension to
+The installer symlinks the extension and CLI, installs and starts the `fukugen.service` user unit, and adds the extension to
 the enabled list. Log out and back in once, because Wayland cannot hot-load extensions.
 
 GNOME 42 to 44 (Ubuntu 22.04) use an older extension format. The installer converts the extension into `build/` for them.
-Run `./install.sh` again after updating fukugen on those versions, and after upgrading Ubuntu to a new release.
+Install again after updating fukugen on those versions, and after upgrading Ubuntu to a new release.
 
 On Cinnamon the installer builds a panel applet from the same code into `build/cinnamon/`, adds it to the panel, and adds
-an autostart entry that starts the service at login. Run `./install.sh` again after updating fukugen. Cinnamon has a fixed
+an autostart entry that starts the service at login. Install again after updating fukugen. Cinnamon has a fixed
 number of workspaces: windows from a workspace that no longer exists go to the last one.
 
 The installer also adds a small extension to VS Code (and Cursor, VSCodium, Windsurf) that reopens their terminals.
@@ -43,7 +50,7 @@ Optional zsh hook, offers saved commands in VS Code terminals you open yourself:
 
     [[ -r "$HOME/Desktop/fukugen/shell/fukugen.zsh" ]] && source "$HOME/Desktop/fukugen/shell/fukugen.zsh"
 
-Adjust the path to where you keep the project.
+Adjust the path to where you keep the project: `$HOME/.local/share/fukugen` for the one line install.
 
 ## Usage
 
@@ -122,6 +129,7 @@ State lives in `~/.local/state/fukugen/` (private, mode 0700):
        ~/.local/share/gnome-shell/extensions/fukugen@fkg.local
     rm -f ~/.config/autostart/fukugen-cinnamon.desktop ~/.local/share/cinnamon/applets/fukugen@fkg.local   # Cinnamon
     code --uninstall-extension fukugen.fukugen-terminals
+    rm -rf ~/.local/share/fukugen   # one line install
     # then remove 'fukugen@fkg.local' from: gsettings get org.gnome.shell enabled-extensions
     # on Cinnamon, remove the applet in the Applets settings first
 
